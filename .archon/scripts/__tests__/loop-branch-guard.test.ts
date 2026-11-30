@@ -376,6 +376,20 @@ describe('hostRun', () => {
     writeFileSync(broken, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     expect(hostLivePaths(JSON.stringify([broken]))).toBeUndefined();
   });
+
+  it('counts the worktree a pending native adoption reserves before it records its own path', () => {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-adopt-')));
+    const script = (name: string, body: string): string => {
+      const path = join(dir, name);
+      writeFileSync(path, `#!/bin/sh\ncat <<'JSON'\n${body}\nJSON\n`, { mode: 0o755 });
+      return JSON.stringify([path]);
+    };
+    const ended = { id: 'aaaa1111', status: 'failed', working_path: '/w/ended' };
+    const adopter = { id: 'bbbb2222', status: 'pending', working_path: null, adopted_from_run_id: 'aaaa1111' };
+    expect(hostLivePaths(script('adopt.sh', JSON.stringify({ total: 2, runs: [ended, adopter] })))).toEqual(['/w/ended']);
+    // The adopted run is not in the listing: its reservation can't be read, which proves nothing.
+    expect(hostLivePaths(script('orphan.sh', JSON.stringify({ total: 1, runs: [adopter] })))).toBeUndefined();
+  });
 });
 
 describe('gateCause', () => {

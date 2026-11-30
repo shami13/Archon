@@ -105,10 +105,20 @@ export function hostLivePaths(command = process.env.ARCHON_CLI_COMMAND, cwd = pr
     if (result.exitCode !== 0) return undefined;
     const listed = JSON.parse(result.stdout.toString()) as { runs?: unknown; total?: unknown };
     if (!Array.isArray(listed.runs) || typeof listed.total !== 'number' || listed.runs.length < listed.total) return undefined;
-    const runs = listed.runs as { status?: unknown; working_path?: unknown; metadata?: unknown }[];
-    return runs
-      .filter(run => LIVE.includes(effectiveStatus(run)) && typeof run.working_path === 'string')
-      .map(run => run.working_path as string);
+    const runs = listed.runs as { id?: unknown; status?: unknown; working_path?: unknown; metadata?: unknown; adopted_from_run_id?: unknown }[];
+    const pathOf = new Map(runs.map(run => [run.id, run.working_path]));
+    const paths: string[] = [];
+    for (const run of runs) {
+      if (!LIVE.includes(effectiveStatus(run))) continue;
+      if (typeof run.working_path === 'string') paths.push(run.working_path);
+      // A native adoption (`run --adopt`) reserves the adopted run's worktree before it records its own path.
+      if (typeof run.adopted_from_run_id === 'string' && run.adopted_from_run_id !== '') {
+        const reserved = pathOf.get(run.adopted_from_run_id);
+        if (typeof reserved !== 'string') return undefined;
+        paths.push(reserved);
+      }
+    }
+    return paths;
   } catch {
     return undefined;
   }

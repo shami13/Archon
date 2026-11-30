@@ -82,10 +82,11 @@ export function receiptIn(
 }
 
 /**
- * The host's states of a run not proven stopped: those not ended, and `cancelled`, as the host
- * cancels cooperatively and a cancelled executor may still be finishing a command in its worktree.
+ * The host's states of a run not proven stopped: those not ended; `cancelled`, as the host cancels
+ * cooperatively and a cancelled executor may still be finishing a command in its worktree; and a
+ * failed run awaiting its quota continuation (`effectiveStatus`), which is woken in place.
  */
-const LIVE = ['pending', 'running', 'paused', 'cancelled'];
+const LIVE = ['pending', 'running', 'paused', 'cancelled', 'awaiting-resume'];
 
 /**
  * The worktrees of every run the host has not proven stopped (`LIVE`), from one complete listing
@@ -104,9 +105,9 @@ export function hostLivePaths(command = process.env.ARCHON_CLI_COMMAND, cwd = pr
     if (result.exitCode !== 0) return undefined;
     const listed = JSON.parse(result.stdout.toString()) as { runs?: unknown; total?: unknown };
     if (!Array.isArray(listed.runs) || typeof listed.total !== 'number' || listed.runs.length < listed.total) return undefined;
-    const runs = listed.runs as { status?: unknown; working_path?: unknown }[];
+    const runs = listed.runs as { status?: unknown; working_path?: unknown; metadata?: unknown }[];
     return runs
-      .filter(run => typeof run.status === 'string' && LIVE.includes(run.status) && typeof run.working_path === 'string')
+      .filter(run => LIVE.includes(effectiveStatus(run)) && typeof run.working_path === 'string')
       .map(run => run.working_path as string);
   } catch {
     return undefined;
@@ -129,6 +130,18 @@ export function primaryCheckout(cwd = process.cwd()): string {
 }
 
 /**
+ * The state a listed run counts as here. A `failed` run with a quota continuation not yet triggered
+ * (`metadata.scheduled_resume` without `triggeredAt`) is woken in place later, so it has not stopped.
+ */
+export function effectiveStatus(run: { status?: unknown; metadata?: unknown }): string {
+  const status = typeof run.status === 'string' ? run.status : '';
+  const metadata = run.metadata !== null && typeof run.metadata === 'object' ? (run.metadata as Record<string, unknown>) : {};
+  const scheduled = metadata.scheduled_resume;
+  const pending = scheduled !== null && typeof scheduled === 'object' && !('triggeredAt' in scheduled);
+  return status === 'failed' && pending ? 'awaiting-resume' : status;
+}
+
+/**
  * A run as the host reads it (`<ARCHON_CLI_COMMAND> workflow get <run> --json`), so the host keeps
  * choosing the store and its path. Undefined when the run is unknown or the host cannot be asked.
  */
@@ -140,9 +153,9 @@ export function hostRun(run: string, command = process.env.ARCHON_CLI_COMMAND, c
     if (!Array.isArray(parts) || parts.length === 0 || !parts.every(part => typeof part === 'string' && part !== '')) return undefined;
     const result = Bun.spawnSync([...(parts as string[]), 'workflow', 'get', run, '--json'], { cwd, stdout: 'pipe', stderr: 'pipe' });
     if (result.exitCode !== 0) return undefined;
-    const found = JSON.parse(result.stdout.toString()) as { status?: unknown; working_path?: unknown };
+    const found = JSON.parse(result.stdout.toString()) as { status?: unknown; working_path?: unknown; metadata?: unknown };
     if (typeof found.status !== 'string') return undefined;
-    return { status: found.status, workingPath: typeof found.working_path === 'string' ? found.working_path : '' };
+    return { status: effectiveStatus(found), workingPath: typeof found.working_path === 'string' ? found.working_path : '' };
   } catch {
     return undefined;
   }

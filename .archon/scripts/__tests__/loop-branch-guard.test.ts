@@ -16,7 +16,7 @@ import { CLAIM_PREFIX, KEPT_NOTE } from '../../workflows/sdlc/.shared/claims';
 import { pushesCommit } from '../../workflows/sdlc/.shared/builder-report';
 import { holders } from '../../workflows/sdlc/.shared/held-branch';
 import { workability } from '../../workflows/sdlc/.shared/workable';
-import { hostLivePaths, hostRun, moveBranch, primaryCheckout, receiptIn, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
+import { effectiveStatus, hostLivePaths, hostRun, moveBranch, primaryCheckout, receiptIn, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
 import { gateCause, keptClaim, leftBehind } from '../../workflows/sdlc/loop/scripts/release';
 
 const trackTempRoot = trackTempRoots();
@@ -319,6 +319,23 @@ describe('primaryCheckout', () => {
   });
 });
 
+describe('effectiveStatus', () => {
+  it('keeps a failed run that awaits its quota continuation from counting as stopped', () => {
+    expect(effectiveStatus({ status: 'failed', metadata: { scheduled_resume: { reason: 'quota' } } })).toBe('awaiting-resume');
+    expect(effectiveStatus({ status: 'failed', metadata: { scheduled_resume: { reason: 'quota', triggeredAt: 'x' } } })).toBe('failed');
+    expect(effectiveStatus({ status: 'failed', metadata: {} })).toBe('failed');
+    expect(effectiveStatus({ status: 'completed', metadata: { scheduled_resume: { reason: 'quota' } } })).toBe('completed');
+  });
+
+  it('refuses to adopt the branch of a failed run that a quota continuation will wake', () => {
+    const { earlier, lap } = repository();
+    const tip = commit(earlier, 'fix');
+    const record = { status: effectiveStatus({ status: 'failed', metadata: { scheduled_resume: { reason: 'quota' } } }), workingPath: earlier };
+    expect(takeBranch('feat', lap, receiptIn([kept(tip)], () => record, () => [])).ok).toBe('false');
+    expect(git(earlier, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
+  });
+});
+
 describe('hostRun', () => {
   it('asks the host CLI for the run, UUIDs included, and proves nothing when it cannot', () => {
     const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-host-')));
@@ -349,9 +366,11 @@ describe('hostRun', () => {
       { status: 'cancelled', working_path: '/w/stopping' },
       { status: 'failed', working_path: '/w/ended' },
       { status: 'completed', working_path: '/w/done' },
+      { status: 'failed', working_path: '/w/quota', metadata: { scheduled_resume: { reason: 'quota', resumeAt: '2026-12-01T07:43:00Z' } } },
+      { status: 'failed', working_path: '/w/woken', metadata: { scheduled_resume: { reason: 'quota', triggeredAt: '2026-12-01T07:43:05Z' } } },
     ];
-    expect(hostLivePaths(script('all.sh', JSON.stringify({ total: 6, runs })))).toEqual(['/w/live', '/w/ci', '/w/next', '/w/stopping']);
-    expect(hostLivePaths(script('short.sh', JSON.stringify({ total: 7, runs })))).toBeUndefined();
+    expect(hostLivePaths(script('all.sh', JSON.stringify({ total: 8, runs })))).toEqual(['/w/live', '/w/ci', '/w/next', '/w/stopping', '/w/quota']);
+    expect(hostLivePaths(script('short.sh', JSON.stringify({ total: 9, runs })))).toBeUndefined();
     expect(hostLivePaths(script('untotalled.sh', JSON.stringify({ runs })))).toBeUndefined();
     const broken = join(dir, 'broken.sh');
     writeFileSync(broken, '#!/bin/sh\nexit 1\n', { mode: 0o755 });

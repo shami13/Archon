@@ -61,14 +61,49 @@ function same(left: string, right: string): boolean {
  * later lap may hold the branch since. So the run it names must be terminal now in the host's run
  * store (`read`), and every worktree holding the branch must be that run's own.
  */
-export function receiptIn(bodies: readonly string[], read: (run: string) => RunRecord | undefined): KeptReceipt {
+export function receiptIn(
+  bodies: readonly string[],
+  read: (run: string) => RunRecord | undefined,
+  live: () => readonly string[] | undefined
+): KeptReceipt {
   return (branch, commit, holders) =>
     bodies.some(body => {
       if (!body.startsWith(CLAIM_PREFIX) || !body.includes(KEPT_NOTE)) return false;
       if (!body.includes(`${branch} has `) || !body.includes(commit)) return false;
       const run = read(body.slice(CLAIM_PREFIX.length).split(/\s/, 1)[0] ?? '');
-      return run !== undefined && TERMINAL.has(run.status) && holders.every(holder => same(holder, run.workingPath));
+      if (run === undefined || !TERMINAL.has(run.status) || !holders.every(holder => same(holder, run.workingPath))) return false;
+      // The ended run's worktree may have been reused by a run that is live now.
+      const busy = holders.length === 0 ? [] : live();
+      return busy !== undefined && !holders.some(holder => busy.some(path => same(path, holder)));
     });
+}
+
+/** The host's states of a run that has not ended. */
+const LIVE = ['pending', 'running', 'paused'];
+
+/**
+ * The worktrees of every run the host has not ended (`workflow runs --all --status <s> --json`),
+ * or undefined when the host cannot be asked, which proves nothing.
+ */
+export function hostLivePaths(command = process.env.ARCHON_CLI_COMMAND): string[] | undefined {
+  try {
+    const parts = JSON.parse(command ?? '') as unknown;
+    if (!Array.isArray(parts) || parts.length === 0 || !parts.every(part => typeof part === 'string' && part !== '')) return undefined;
+    const paths: string[] = [];
+    for (const status of LIVE) {
+      const result = Bun.spawnSync([...(parts as string[]), 'workflow', 'runs', '--all', '--status', status, '--limit', '1000', '--json'], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      if (result.exitCode !== 0) return undefined;
+      const listed = JSON.parse(result.stdout.toString()) as { runs?: unknown };
+      if (!Array.isArray(listed.runs)) return undefined;
+      for (const run of listed.runs as { working_path?: unknown }[]) if (typeof run.working_path === 'string') paths.push(run.working_path);
+    }
+    return paths;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -218,7 +253,7 @@ function checkout(): void {
   }
   const items = [...new Set([trimmed(process.env.INPUTS_TARGET), url].filter(item => item !== ''))];
   const bodies = items.flatMap(item => comments(workItem(item)).map(comment => (typeof comment.body === 'string' ? comment.body : '')));
-  emit({ ...takeBranch(pr.head, process.cwd(), receiptIn(bodies, run => hostRun(run))), branch: pr.head });
+  emit({ ...takeBranch(pr.head, process.cwd(), receiptIn(bodies, run => hostRun(run), () => hostLivePaths())), branch: pr.head });
 }
 
 if (import.meta.main) {

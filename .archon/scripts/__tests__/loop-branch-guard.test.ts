@@ -16,7 +16,7 @@ import { CLAIM_PREFIX, KEPT_NOTE } from '../../workflows/sdlc/.shared/claims';
 import { pushesCommit } from '../../workflows/sdlc/.shared/builder-report';
 import { holders } from '../../workflows/sdlc/.shared/held-branch';
 import { workability } from '../../workflows/sdlc/.shared/workable';
-import { hostRun, moveBranch, receiptIn, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
+import { hostLivePaths, hostRun, moveBranch, receiptIn, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
 import { gateCause, keptClaim, leftBehind } from '../../workflows/sdlc/loop/scripts/release';
 
 const trackTempRoot = trackTempRoots();
@@ -74,7 +74,7 @@ describe('takeBranch', () => {
     const { earlier, lap } = repository();
     const unpushed = commit(earlier, 'fix');
     const tip = git(earlier, 'rev-parse', 'feat');
-    const result = takeBranch('feat', lap, receiptIn([kept(unpushed)], () => ({ status: 'failed', workingPath: earlier })));
+    const result = takeBranch('feat', lap, receiptIn([kept(unpushed)], () => ({ status: 'failed', workingPath: earlier }), () => []));
     expect(result.ok).toBe('true');
     expect(result.reason).toContain(`adopted feat at ${tip.slice(0, 7)} with 1 commit(s)`);
     expect(result.reason).toContain(unpushed);
@@ -88,14 +88,14 @@ describe('takeBranch', () => {
   it('leaves unpushed work whose run left no kept claim at this tip: it may still be working', () => {
     const { earlier, lap } = repository();
     const first = commit(earlier, 'fix');
-    for (const receipt of [receiptIn([], () => undefined), receiptIn([`${CLAIM_PREFIX}run-1 Route: continue`], () => ({ status: 'failed', workingPath: earlier }))]) {
+    for (const receipt of [receiptIn([], () => undefined, () => []), receiptIn([`${CLAIM_PREFIX}run-1 Route: continue`], () => ({ status: 'failed', workingPath: earlier }), () => [])]) {
       const result = takeBranch('feat', lap, receipt);
       expect(result.ok).toBe('false');
       expect(result.reason).toContain('no kept claim shows that the run that made it ended at this tip');
     }
     // A kept note from before the run committed again names an older tip.
     const later = commit(earlier, 'later fix');
-    const stale = takeBranch('feat', lap, receiptIn([kept(first)], () => ({ status: 'failed', workingPath: earlier })));
+    const stale = takeBranch('feat', lap, receiptIn([kept(first)], () => ({ status: 'failed', workingPath: earlier }), () => []));
     expect(stale.ok).toBe('false');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lap-2');
     expect(git(earlier, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
@@ -105,7 +105,7 @@ describe('takeBranch', () => {
   it('leaves the branch of a run resumed at an unchanged tip: its old kept claim is not proof it stopped', () => {
     const { earlier, lap } = repository();
     const tip = commit(earlier, 'fix');
-    const result = takeBranch('feat', lap, receiptIn([kept(tip)], () => ({ status: 'running', workingPath: earlier })));
+    const result = takeBranch('feat', lap, receiptIn([kept(tip)], () => ({ status: 'running', workingPath: earlier }), () => []));
     expect(result.ok).toBe('false');
     expect(git(earlier, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lap-2');
@@ -115,8 +115,17 @@ describe('takeBranch', () => {
     const { earlier, lap } = repository();
     const tip = commit(earlier, 'fix');
     // Run A ended elsewhere; `earlier` is now a later adopter still at that tip.
-    const result = takeBranch('feat', lap, receiptIn([kept(tip)], () => ({ status: 'failed', workingPath: '/gone/run-a' })));
+    const result = takeBranch('feat', lap, receiptIn([kept(tip)], () => ({ status: 'failed', workingPath: '/gone/run-a' }), () => []));
     expect(result.ok).toBe('false');
+    expect(git(earlier, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
+  });
+
+  it("leaves an ended run's worktree that a live run reuses now, or when the host cannot list live runs", () => {
+    const { earlier, lap } = repository();
+    const tip = commit(earlier, 'fix');
+    const ended = (): { status: string; workingPath: string } => ({ status: 'failed', workingPath: earlier });
+    expect(takeBranch('feat', lap, receiptIn([kept(tip)], ended, () => [earlier])).ok).toBe('false');
+    expect(takeBranch('feat', lap, receiptIn([kept(tip)], ended, () => undefined)).ok).toBe('false');
     expect(git(earlier, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
   });
 
@@ -135,7 +144,7 @@ describe('takeBranch', () => {
     git(other, 'commit', '-q', '-m', 'pushed elsewhere');
     const remote = git(other, 'rev-parse', '--short', 'HEAD');
     git(other, 'push', '-q', 'origin', 'feat');
-    const result = takeBranch('feat', lap, receiptIn([kept(local)], () => ({ status: 'failed', workingPath: earlier })));
+    const result = takeBranch('feat', lap, receiptIn([kept(local)], () => ({ status: 'failed', workingPath: earlier }), () => []));
     expect(result.ok).toBe('true');
     expect(result.reason).toContain('merged origin/feat into it');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
@@ -154,7 +163,7 @@ describe('takeBranch', () => {
     git(other, 'checkout', '-q', 'feat');
     commit(other, 'conflicting fix');
     git(other, 'push', '-q', 'origin', 'feat');
-    const result = takeBranch('feat', lap, receiptIn([kept(local)], () => ({ status: 'failed', workingPath: earlier })));
+    const result = takeBranch('feat', lap, receiptIn([kept(local)], () => ({ status: 'failed', workingPath: earlier }), () => []));
     expect(result.ok).toBe('false');
     expect(result.reason).toContain('conflict with origin/feat');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lap-2');
@@ -173,7 +182,7 @@ describe('takeBranch', () => {
     git(other, 'push', '-q', 'origin', '--delete', 'archive');
     git(earlier, 'checkout', '-q', '--detach');
     // Counted as saved, the branch would be reset to origin's commit and lose `kept`; it is adopted instead.
-    const result = takeBranch('feat', lap, receiptIn([`${CLAIM_PREFIX}run-1${KEPT_NOTE}feat has 1 commit(s) no origin ref has: ${kept}.`], () => ({ status: 'failed', workingPath: earlier })));
+    const result = takeBranch('feat', lap, receiptIn([`${CLAIM_PREFIX}run-1${KEPT_NOTE}feat has 1 commit(s) no origin ref has: ${kept}.`], () => ({ status: 'failed', workingPath: earlier }), () => []));
     expect(result.ok).toBe('true');
     expect(result.reason).toContain('adopted feat');
     expect(result.reason).toContain(kept);
@@ -297,6 +306,20 @@ describe('hostRun', () => {
     expect(hostRun('07bbe00016645d8b654eb6ba39f63a22', command)).toBeUndefined();
     expect(hostRun('--help-me-please', command)).toBeUndefined();
     expect(hostRun('3f2b8c1e-0d4a-4c7e-9b1a-2e5f6a7b8c9d', undefined)).toBeUndefined();
+  });
+
+  it('lists the worktrees of pending, running and paused runs, and proves nothing when a listing fails', () => {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-live-')));
+    const cli = join(dir, 'cli.sh');
+    writeFileSync(
+      cli,
+      '#!/bin/sh\ncase "$5" in\n  running) echo \'{"runs":[{"working_path":"/w/live"}]}\' ;;\n  paused) echo \'{"runs":[{"working_path":"/w/ci"}]}\' ;;\n  pending) echo \'{"runs":[]}\' ;;\n  *) exit 1 ;;\nesac\n',
+      { mode: 0o755 }
+    );
+    expect(hostLivePaths(JSON.stringify([cli]))).toEqual(['/w/live', '/w/ci']);
+    const broken = join(dir, 'broken.sh');
+    writeFileSync(broken, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    expect(hostLivePaths(JSON.stringify([broken]))).toBeUndefined();
   });
 });
 

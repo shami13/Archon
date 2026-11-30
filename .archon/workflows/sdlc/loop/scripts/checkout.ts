@@ -111,11 +111,12 @@ export function hostLivePaths(command = process.env.ARCHON_CLI_COMMAND, cwd = pr
     for (const run of runs) {
       if (!LIVE.includes(effectiveStatus(run))) continue;
       if (typeof run.working_path === 'string') paths.push(run.working_path);
-      // A native adoption (`run --adopt`) reserves the adopted run's worktree before it records its own path.
-      if (typeof run.adopted_from_run_id === 'string' && run.adopted_from_run_id !== '') {
+      // A native adoption (`run --adopt`) reserves the adopted run's worktree before it records its own
+      // path; a supersession (`--supersedes`, continuation mode `supersede`) starts in a fresh checkout instead.
+      if (typeof run.adopted_from_run_id === 'string' && run.adopted_from_run_id !== '' && continuationMode(run) !== 'supersede') {
+        if (!pathOf.has(run.adopted_from_run_id)) return undefined;
         const reserved = pathOf.get(run.adopted_from_run_id);
-        if (typeof reserved !== 'string') return undefined;
-        paths.push(reserved);
+        if (typeof reserved === 'string') paths.push(reserved);
       }
     }
     return paths;
@@ -149,6 +150,15 @@ export function effectiveStatus(run: { status?: unknown; metadata?: unknown }): 
   const scheduled = metadata.scheduled_resume;
   const pending = scheduled !== null && typeof scheduled === 'object' && !('triggeredAt' in scheduled);
   return status === 'failed' && pending ? 'awaiting-resume' : status;
+}
+
+/** The continuation mode a run was started with (`metadata.continuation.mode`), or '' when none. */
+function continuationMode(run: { metadata?: unknown }): string {
+  const metadata = run.metadata !== null && typeof run.metadata === 'object' ? (run.metadata as Record<string, unknown>) : {};
+  const continuation = metadata.continuation;
+  if (continuation === null || typeof continuation !== 'object') return '';
+  const mode = (continuation as Record<string, unknown>).mode;
+  return typeof mode === 'string' ? mode : '';
 }
 
 /**

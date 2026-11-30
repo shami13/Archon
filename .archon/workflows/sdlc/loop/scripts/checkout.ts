@@ -3,8 +3,8 @@
  *
  * Another worktree may have that branch checked out: a run that failed or ended. Commits that
  * only this machine has are adopted when a kept claim (the note a run's release leaves as it ends)
- * names the branch at its current tip, which proves the run that made them ended there; a claim
- * expiring by age proves nothing, as a run may outlive it. Adopted, the
+ * names the branch at its current tip and the run store says that run is terminal now, which proves
+ * it ended there and was not resumed; a claim expiring by age proves nothing, as a run may outlive it. Adopted, the
  * branch is checked out at its local tip, with origin's copy merged in when the two diverged,
  * so the builder carries that work on and the gate reviews it before anything is pushed
  * (shami13/Archon#22). Uncommitted changes in a holder, a merge that conflicts, or an origin
@@ -16,6 +16,9 @@
  * - INPUTS_PR: the pull request URL the move continues.
  * - INPUTS_TARGET: the work item URL, whose comments (with the pull request's) hold kept claims.
  */
+import { Database } from 'bun:sqlite';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { canonicalRepoOfOrigin } from '../../.shared/builder-report.ts';
 import { CLAIM_PREFIX, KEPT_NOTE, comments, workItem } from '../../.shared/claims.ts';
 import { pullRefOf } from '../../.shared/external-review.ts';
@@ -36,10 +39,43 @@ function git(cwd: string, args: string[]): string {
  */
 export type KeptReceipt = (branch: string, commit: string) => boolean;
 
-/** A kept-claim receipt read from the comments' bodies (the work item's and the pull request's). */
-export function receiptIn(bodies: readonly string[]): KeptReceipt {
+/**
+ * A kept-claim receipt read from the comments' bodies (the work item's and the pull request's). The
+ * note alone is history: a failed run can be resumed at the same tip and leave it unchanged, so the
+ * run it names must also be terminal now (`ended`, read from the run store).
+ */
+export function receiptIn(bodies: readonly string[], ended: (run: string) => boolean): KeptReceipt {
   return (branch, commit) =>
-    bodies.some(body => body.startsWith(CLAIM_PREFIX) && body.includes(KEPT_NOTE) && body.includes(`${branch} has `) && body.includes(commit));
+    bodies.some(
+      body =>
+        body.startsWith(CLAIM_PREFIX) &&
+        body.includes(KEPT_NOTE) &&
+        body.includes(`${branch} has `) &&
+        body.includes(commit) &&
+        ended(body.slice(CLAIM_PREFIX.length).split(/\s/, 1)[0] ?? '')
+    );
+}
+
+/** The run store's terminal states (`consumer.py`'s ENDED); a resumed run is `running` again. */
+const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+
+/**
+ * Whether `run` has ended, by the Archon run store (`<ARCHON_HOME or ~/.archon>/archon.db`, read
+ * only). An unknown run, or a store that cannot be read, proves nothing and counts as not ended.
+ */
+export function runEnded(run: string, home = process.env.ARCHON_HOME || join(homedir(), '.archon')): boolean {
+  if (!/^[0-9a-f]{8,64}$/.test(run)) return false;
+  try {
+    const db = new Database(join(home, 'archon.db'), { readonly: true });
+    try {
+      const row = db.query('SELECT status FROM remote_agent_workflow_runs WHERE id = ?').get(run) as { status?: string } | null;
+      return row !== null && TERMINAL.has(row.status ?? '');
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -169,7 +205,7 @@ function checkout(): void {
   }
   const items = [...new Set([trimmed(process.env.INPUTS_TARGET), url].filter(item => item !== ''))];
   const bodies = items.flatMap(item => comments(workItem(item)).map(comment => (typeof comment.body === 'string' ? comment.body : '')));
-  emit({ ...takeBranch(pr.head, process.cwd(), receiptIn(bodies)), branch: pr.head });
+  emit({ ...takeBranch(pr.head, process.cwd(), receiptIn(bodies, run => runEnded(run))), branch: pr.head });
 }
 
 if (import.meta.main) {

@@ -7,6 +7,7 @@
  * its checkout stayed on its own branch.
  */
 import { describe, expect, it } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +17,7 @@ import { CLAIM_PREFIX, KEPT_NOTE } from '../../workflows/sdlc/.shared/claims';
 import { pushesCommit } from '../../workflows/sdlc/.shared/builder-report';
 import { holders } from '../../workflows/sdlc/.shared/held-branch';
 import { workability } from '../../workflows/sdlc/.shared/workable';
-import { moveBranch, receiptIn, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
+import { moveBranch, receiptIn, runEnded, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
 import { gateCause, keptClaim, leftBehind } from '../../workflows/sdlc/loop/scripts/release';
 
 const trackTempRoot = trackTempRoots();
@@ -74,7 +75,7 @@ describe('takeBranch', () => {
     const { earlier, lap } = repository();
     const unpushed = commit(earlier, 'fix');
     const tip = git(earlier, 'rev-parse', 'feat');
-    const result = takeBranch('feat', lap, receiptIn([kept(unpushed)]));
+    const result = takeBranch('feat', lap, receiptIn([kept(unpushed)], () => true));
     expect(result.ok).toBe('true');
     expect(result.reason).toContain(`adopted feat at ${tip.slice(0, 7)} with 1 commit(s)`);
     expect(result.reason).toContain(unpushed);
@@ -88,18 +89,28 @@ describe('takeBranch', () => {
   it('leaves unpushed work whose run left no kept claim at this tip: it may still be working', () => {
     const { earlier, lap } = repository();
     const first = commit(earlier, 'fix');
-    for (const receipt of [receiptIn([]), receiptIn([`${CLAIM_PREFIX}run-1 Route: continue`])]) {
+    for (const receipt of [receiptIn([], () => true), receiptIn([`${CLAIM_PREFIX}run-1 Route: continue`], () => true)]) {
       const result = takeBranch('feat', lap, receipt);
       expect(result.ok).toBe('false');
       expect(result.reason).toContain('no kept claim shows the run that made it ended at this tip');
     }
     // A kept note from before the run committed again names an older tip.
     const later = commit(earlier, 'later fix');
-    const stale = takeBranch('feat', lap, receiptIn([kept(first)]));
+    const stale = takeBranch('feat', lap, receiptIn([kept(first)], () => true));
     expect(stale.ok).toBe('false');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lap-2');
     expect(git(earlier, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
     expect(git(earlier, 'rev-parse', '--short', 'HEAD')).toBe(later);
+  });
+
+  it('leaves the branch of a run resumed at an unchanged tip: its old kept claim is not proof it stopped', () => {
+    const { earlier, lap } = repository();
+    const tip = commit(earlier, 'fix');
+    const states = new Map([['run-1', 'running']]);
+    const result = takeBranch('feat', lap, receiptIn([kept(tip)], run => states.get(run) === 'completed'));
+    expect(result.ok).toBe('false');
+    expect(git(earlier, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
+    expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lap-2');
   });
 
   it.each([[false], [true]])('merges origin in when the unpushed branch and origin diverged (merge.ff=only: %p)', ffOnly => {
@@ -117,7 +128,7 @@ describe('takeBranch', () => {
     git(other, 'commit', '-q', '-m', 'pushed elsewhere');
     const remote = git(other, 'rev-parse', '--short', 'HEAD');
     git(other, 'push', '-q', 'origin', 'feat');
-    const result = takeBranch('feat', lap, receiptIn([kept(local)]));
+    const result = takeBranch('feat', lap, receiptIn([kept(local)], () => true));
     expect(result.ok).toBe('true');
     expect(result.reason).toContain('merged origin/feat into it');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
@@ -136,7 +147,7 @@ describe('takeBranch', () => {
     git(other, 'checkout', '-q', 'feat');
     commit(other, 'conflicting fix');
     git(other, 'push', '-q', 'origin', 'feat');
-    const result = takeBranch('feat', lap, receiptIn([kept(local)]));
+    const result = takeBranch('feat', lap, receiptIn([kept(local)], () => true));
     expect(result.ok).toBe('false');
     expect(result.reason).toContain('conflict with origin/feat');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lap-2');
@@ -155,7 +166,7 @@ describe('takeBranch', () => {
     git(other, 'push', '-q', 'origin', '--delete', 'archive');
     git(earlier, 'checkout', '-q', '--detach');
     // Counted as saved, the branch would be reset to origin's commit and lose `kept`; it is adopted instead.
-    const result = takeBranch('feat', lap, receiptIn([`${CLAIM_PREFIX}run-1${KEPT_NOTE}feat has 1 commit(s) no origin ref has: ${kept}.`]));
+    const result = takeBranch('feat', lap, receiptIn([`${CLAIM_PREFIX}run-1${KEPT_NOTE}feat has 1 commit(s) no origin ref has: ${kept}.`], () => true));
     expect(result.ok).toBe('true');
     expect(result.reason).toContain('adopted feat');
     expect(result.reason).toContain(kept);
@@ -262,6 +273,24 @@ describe('release', () => {
     const body = keptClaim(`${CLAIM_PREFIX}run-1`, 'feat has 1 commit(s) no origin ref has: 4f75080', 'the pre-push review failed: codex: usage limit');
     expect(body).toContain('Nothing was pushed because the pre-push review failed: codex: usage limit.');
     expect(body).toContain('the next lap that continues the pull request adopts that work');
+  });
+});
+
+describe('runEnded', () => {
+  it('reads the run store: terminal runs ended, running, unknown or unreadable ones did not', () => {
+    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-runs-')));
+    expect(runEnded('aaaa1111', home)).toBe(false);
+    const db = new Database(join(home, 'archon.db'));
+    db.run('CREATE TABLE remote_agent_workflow_runs (id TEXT PRIMARY KEY, status TEXT NOT NULL)');
+    for (const [id, status] of [['aaaa1111', 'failed'], ['bbbb2222', 'running'], ['cccc3333', 'completed']]) {
+      db.run('INSERT INTO remote_agent_workflow_runs (id, status) VALUES (?, ?)', [id, status]);
+    }
+    db.close();
+    expect(runEnded('aaaa1111', home)).toBe(true);
+    expect(runEnded('cccc3333', home)).toBe(true);
+    expect(runEnded('bbbb2222', home)).toBe(false);
+    expect(runEnded('dddd4444', home)).toBe(false);
+    expect(runEnded("aaaa1111' OR 1=1 --", home)).toBe(false);
   });
 });
 

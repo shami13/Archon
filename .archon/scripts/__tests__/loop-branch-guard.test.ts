@@ -80,10 +80,11 @@ describe('takeBranch', () => {
     expect(holders('feat', lap)).toEqual([]);
   });
 
-  it('merges origin in when the unpushed branch and origin diverged, never rewriting either side', () => {
+  it.each([[false], [true]])('merges origin in when the unpushed branch and origin diverged (merge.ff=only: %p)', ffOnly => {
     const { root, earlier, lap } = repository();
     git(lap, 'config', 'user.name', 't');
     git(lap, 'config', 'user.email', 't@example.com');
+    if (ffOnly) git(lap, 'config', 'merge.ff', 'only');
     const local = commit(earlier, 'local fix');
     git(earlier, 'checkout', '-q', '--detach');
     const other = join(root, 'other');

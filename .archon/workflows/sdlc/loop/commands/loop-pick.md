@@ -37,8 +37,12 @@ or until it is more than $INPUTS.claim_hours hours old.
   worktree on the branch is no obstacle either: the loop detaches it before the builder starts.
 - Do not continue a pull request whose branch another worktree has checked out with uncommitted
   changes (`git worktree list --porcelain`, then `git -C <worktree> status --porcelain`), or whose
-  local branch conflicts with origin's copy (`git merge-tree --write-tree <branch> origin/<branch>`
-  exits non-zero). The loop cannot adopt that work safely. Label the pull request `needs-owner` and
+  local branch conflicts with origin's copy. Check that only when the local branch exists
+  (`git rev-parse --verify --quiet refs/heads/<branch>`) and has commits origin lacks: run
+  `git fetch origin <branch>`, then `git merge-tree --write-tree <branch> origin/<branch>`. Exit 1
+  means a conflict. Any other non-zero exit is an error, not a conflict: say it in `reason` and
+  park nothing for it. A missing local branch is ordinary checkout work. The loop cannot adopt
+  conflicting or uncommitted work safely. Label the pull request `needs-owner` and
   comment once with the worktree or the commits and what is in the way, so no later lap trips on
   it again. Then choose the next move.
 

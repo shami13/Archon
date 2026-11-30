@@ -80,13 +80,19 @@ export function adoptBranch(
   const onOrigin = Bun.spawnSync(['git', '-C', cwd, 'rev-parse', '--verify', '--quiet', remote]).exitCode === 0;
   let merged = '';
   if (onOrigin && Bun.spawnSync(['git', '-C', cwd, 'merge-base', '--is-ancestor', remote, 'HEAD']).exitCode !== 0) {
-    const merge = Bun.spawnSync(['git', '-C', cwd, 'merge', '--quiet', '--no-edit', remote], { stdout: 'pipe', stderr: 'pipe' });
+    // --no-ff: the histories diverged, so this needs a merge commit whatever merge.ff the host config sets.
+    const merge = Bun.spawnSync(['git', '-C', cwd, 'merge', '--quiet', '--no-ff', '--no-edit', remote], { stdout: 'pipe', stderr: 'pipe' });
     if (merge.exitCode !== 0) {
+      const conflicted = git(cwd, ['diff', '--name-only', '--diff-filter=U']) !== '';
+      const said = `${merge.stdout.toString()}${merge.stderr.toString()}`.trim();
       Bun.spawnSync(['git', '-C', cwd, 'merge', '--abort']);
       git(cwd, ['checkout', '--quiet', back]);
+      const unpushed = `${String(commits.length)} unpushed commit(s) (${commits.join(', ')})`;
       return {
         ok: 'false',
-        reason: `${branch} holds ${String(commits.length)} unpushed commit(s) (${commits.join(', ')}) that conflict with origin/${branch}; this lap leaves the item`,
+        reason: conflicted
+          ? `${branch} holds ${unpushed} that conflict with origin/${branch}; this lap leaves the item`
+          : `${branch} holds ${unpushed}, and merging origin/${branch} into them failed (${said}); this lap leaves the item`,
       };
     }
     merged = `, merged origin/${branch} into it`;

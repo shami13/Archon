@@ -107,6 +107,9 @@ describe('takeBranch', () => {
     const tip = commit(earlier, 'fix');
     const result = takeBranch('feat', lap, receiptIn([kept(tip)], () => ({ status: 'running', workingPath: earlier }), () => []));
     expect(result.ok).toBe('false');
+    // A cancelled run may still be finishing a command: cancellation is cooperative.
+    const cancelled = takeBranch('feat', lap, receiptIn([kept(tip)], () => ({ status: 'cancelled', workingPath: earlier }), () => []));
+    expect(cancelled.ok).toBe('false');
     expect(git(earlier, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lap-2');
   });

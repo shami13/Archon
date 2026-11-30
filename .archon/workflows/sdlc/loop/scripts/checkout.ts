@@ -44,8 +44,11 @@ export interface RunRecord {
   readonly workingPath: string;
 }
 
-/** The host run store's terminal states; a resumed run is `running` again. */
-const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+/**
+ * The states that prove a run stopped; a resumed run is `running` again. Not `cancelled`: the host
+ * cancels cooperatively, so a cancelled run's executor may still be finishing a command in its worktree.
+ */
+const TERMINAL = new Set(['completed', 'failed']);
 
 function same(left: string, right: string): boolean {
   try {
@@ -112,6 +115,10 @@ export function hostLivePaths(command = process.env.ARCHON_CLI_COMMAND, cwd = pr
  * worktree lacks the repository's ignored env files, so asked from the worktree it could resolve a
  * different run store than the host's.
  */
+// shortcut: a host whose run store is chosen by env the target repository's own env files override
+// (PostgreSQL host, target .env naming DATABASE_URL) reads another store here; the run is then not
+// found and adoption is refused, which is the pre-#22 behaviour. Upgrade by passing the host's
+// resolved store to the CLI if such a host ever runs this loop.
 export function primaryCheckout(cwd = process.cwd()): string {
   const common = Bun.spawnSync(['git', '-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { stdout: 'pipe' });
   const dir = common.stdout.toString().trim();

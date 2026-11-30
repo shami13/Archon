@@ -308,15 +308,22 @@ describe('hostRun', () => {
     expect(hostRun('3f2b8c1e-0d4a-4c7e-9b1a-2e5f6a7b8c9d', undefined)).toBeUndefined();
   });
 
-  it('lists the worktrees of pending, running and paused runs, and proves nothing when a listing fails', () => {
+  it('reads live worktrees from one complete listing, and proves nothing from a failed or partial one', () => {
     const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-live-')));
-    const cli = join(dir, 'cli.sh');
-    writeFileSync(
-      cli,
-      '#!/bin/sh\ncase "$5" in\n  running) echo \'{"runs":[{"working_path":"/w/live"}]}\' ;;\n  paused) echo \'{"runs":[{"working_path":"/w/ci"}]}\' ;;\n  pending) echo \'{"runs":[]}\' ;;\n  *) exit 1 ;;\nesac\n',
-      { mode: 0o755 }
-    );
-    expect(hostLivePaths(JSON.stringify([cli]))).toEqual(['/w/live', '/w/ci']);
+    const script = (name: string, body: string): string => {
+      const path = join(dir, name);
+      writeFileSync(path, `#!/bin/sh\ncat <<'JSON'\n${body}\nJSON\n`, { mode: 0o755 });
+      return JSON.stringify([path]);
+    };
+    const runs = [
+      { status: 'running', working_path: '/w/live' },
+      { status: 'paused', working_path: '/w/ci' },
+      { status: 'pending', working_path: '/w/next' },
+      { status: 'failed', working_path: '/w/ended' },
+    ];
+    expect(hostLivePaths(script('all.sh', JSON.stringify({ total: 4, runs })))).toEqual(['/w/live', '/w/ci', '/w/next']);
+    expect(hostLivePaths(script('short.sh', JSON.stringify({ total: 5, runs })))).toBeUndefined();
+    expect(hostLivePaths(script('untotalled.sh', JSON.stringify({ runs })))).toBeUndefined();
     const broken = join(dir, 'broken.sh');
     writeFileSync(broken, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     expect(hostLivePaths(JSON.stringify([broken]))).toBeUndefined();

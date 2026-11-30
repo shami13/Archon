@@ -82,25 +82,25 @@ export function receiptIn(
 const LIVE = ['pending', 'running', 'paused'];
 
 /**
- * The worktrees of every run the host has not ended (`workflow runs --all --status <s> --json`),
- * or undefined when the host cannot be asked, which proves nothing.
+ * The worktrees of every run the host has not ended, from one complete listing
+ * (`workflow runs --all --json`, filtered here, so no run slips between two reads), or undefined
+ * when the host cannot be asked or the listing is short of its `total`: a partial list proves nothing.
  */
 export function hostLivePaths(command = process.env.ARCHON_CLI_COMMAND): string[] | undefined {
   try {
     const parts = JSON.parse(command ?? '') as unknown;
     if (!Array.isArray(parts) || parts.length === 0 || !parts.every(part => typeof part === 'string' && part !== '')) return undefined;
-    const paths: string[] = [];
-    for (const status of LIVE) {
-      const result = Bun.spawnSync([...(parts as string[]), 'workflow', 'runs', '--all', '--status', status, '--limit', '1000', '--json'], {
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      if (result.exitCode !== 0) return undefined;
-      const listed = JSON.parse(result.stdout.toString()) as { runs?: unknown };
-      if (!Array.isArray(listed.runs)) return undefined;
-      for (const run of listed.runs as { working_path?: unknown }[]) if (typeof run.working_path === 'string') paths.push(run.working_path);
-    }
-    return paths;
+    const result = Bun.spawnSync([...(parts as string[]), 'workflow', 'runs', '--all', '--limit', '1000000', '--json'], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    if (result.exitCode !== 0) return undefined;
+    const listed = JSON.parse(result.stdout.toString()) as { runs?: unknown; total?: unknown };
+    if (!Array.isArray(listed.runs) || typeof listed.total !== 'number' || listed.runs.length < listed.total) return undefined;
+    const runs = listed.runs as { status?: unknown; working_path?: unknown }[];
+    return runs
+      .filter(run => typeof run.status === 'string' && LIVE.includes(run.status) && typeof run.working_path === 'string')
+      .map(run => run.working_path as string);
   } catch {
     return undefined;
   }

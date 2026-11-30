@@ -12,11 +12,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { CLAIM_PREFIX } from '../../workflows/sdlc/.shared/claims';
+import { CLAIM_PREFIX, KEPT_NOTE } from '../../workflows/sdlc/.shared/claims';
 import { pushesCommit } from '../../workflows/sdlc/.shared/builder-report';
 import { holders } from '../../workflows/sdlc/.shared/held-branch';
 import { workability } from '../../workflows/sdlc/.shared/workable';
-import { moveBranch, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
+import { moveBranch, receiptIn, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
 import { gateCause, keptClaim, leftBehind } from '../../workflows/sdlc/loop/scripts/release';
 
 const trackTempRoot = trackTempRoots();
@@ -55,6 +55,11 @@ function repository(): { root: string; earlier: string; lap: string } {
   return { root, earlier, lap };
 }
 
+/** The kept claim a run's release leaves when it ends with `newest` unpushed on `feat`. */
+function kept(newest: string): string {
+  return `${CLAIM_PREFIX}run-1\n\nRoute: continue${KEPT_NOTE}feat has 1 commit(s) no origin ref has: ${newest}.`;
+}
+
 describe('pushesCommit', () => {
   it('is a named commit the builder wants published, and nothing else', () => {
     expect(pushesCommit('BRANCH: b\nCOMMIT: abc1234\nPUBLISH: yes')).toBe(true);
@@ -69,7 +74,7 @@ describe('takeBranch', () => {
     const { earlier, lap } = repository();
     const unpushed = commit(earlier, 'fix');
     const tip = git(earlier, 'rev-parse', 'feat');
-    const result = takeBranch('feat', lap);
+    const result = takeBranch('feat', lap, receiptIn([kept(unpushed)]));
     expect(result.ok).toBe('true');
     expect(result.reason).toContain(`adopted feat at ${tip.slice(0, 7)} with 1 commit(s)`);
     expect(result.reason).toContain(unpushed);
@@ -78,6 +83,23 @@ describe('takeBranch', () => {
     expect(git(lap, 'rev-parse', 'HEAD')).toBe(tip);
     expect(git(earlier, 'rev-parse', 'HEAD')).toBe(tip);
     expect(holders('feat', lap)).toEqual([]);
+  });
+
+  it('leaves unpushed work whose run left no kept claim at this tip: it may still be working', () => {
+    const { earlier, lap } = repository();
+    const first = commit(earlier, 'fix');
+    for (const receipt of [receiptIn([]), receiptIn([`${CLAIM_PREFIX}run-1 Route: continue`])]) {
+      const result = takeBranch('feat', lap, receipt);
+      expect(result.ok).toBe('false');
+      expect(result.reason).toContain('no kept claim shows the run that made it ended at this tip');
+    }
+    // A kept note from before the run committed again names an older tip.
+    const later = commit(earlier, 'later fix');
+    const stale = takeBranch('feat', lap, receiptIn([kept(first)]));
+    expect(stale.ok).toBe('false');
+    expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lap-2');
+    expect(git(earlier, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
+    expect(git(earlier, 'rev-parse', '--short', 'HEAD')).toBe(later);
   });
 
   it.each([[false], [true]])('merges origin in when the unpushed branch and origin diverged (merge.ff=only: %p)', ffOnly => {
@@ -95,7 +117,7 @@ describe('takeBranch', () => {
     git(other, 'commit', '-q', '-m', 'pushed elsewhere');
     const remote = git(other, 'rev-parse', '--short', 'HEAD');
     git(other, 'push', '-q', 'origin', 'feat');
-    const result = takeBranch('feat', lap);
+    const result = takeBranch('feat', lap, receiptIn([kept(local)]));
     expect(result.ok).toBe('true');
     expect(result.reason).toContain('merged origin/feat into it');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
@@ -105,6 +127,8 @@ describe('takeBranch', () => {
 
   it('leaves an unpushed branch that conflicts with origin, and moves nothing', () => {
     const { root, earlier, lap } = repository();
+    git(lap, 'config', 'user.name', 't');
+    git(lap, 'config', 'user.email', 't@example.com');
     const local = commit(earlier, 'local fix');
     git(earlier, 'checkout', '-q', '--detach');
     const other = join(root, 'other');
@@ -112,7 +136,7 @@ describe('takeBranch', () => {
     git(other, 'checkout', '-q', 'feat');
     commit(other, 'conflicting fix');
     git(other, 'push', '-q', 'origin', 'feat');
-    const result = takeBranch('feat', lap);
+    const result = takeBranch('feat', lap, receiptIn([kept(local)]));
     expect(result.ok).toBe('false');
     expect(result.reason).toContain('conflict with origin/feat');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lap-2');
@@ -131,7 +155,7 @@ describe('takeBranch', () => {
     git(other, 'push', '-q', 'origin', '--delete', 'archive');
     git(earlier, 'checkout', '-q', '--detach');
     // Counted as saved, the branch would be reset to origin's commit and lose `kept`; it is adopted instead.
-    const result = takeBranch('feat', lap);
+    const result = takeBranch('feat', lap, receiptIn([`${CLAIM_PREFIX}run-1${KEPT_NOTE}feat has 1 commit(s) no origin ref has: ${kept}.`]));
     expect(result.ok).toBe('true');
     expect(result.reason).toContain('adopted feat');
     expect(result.reason).toContain(kept);

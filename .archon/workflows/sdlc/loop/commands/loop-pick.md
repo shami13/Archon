@@ -30,7 +30,9 @@ or until it is more than $INPUTS.claim_hours hours old.
   actionable item is claimed or overlaps a claimed area, the route is `none`.
 - A pull request still open from an earlier run whose claim was released is ordinary work for rule 1.
 - Commits on a pull request's branch that no origin ref has (`git rev-list <branch> --not --remotes=origin`)
-  are no obstacle once no live claim covers the item: the run that made them ended without
+  are no obstacle once no live claim covers the item and a kept claim on the item or the pull
+  request (a claim comment with `Kept as the run ended`) names the branch with its current tip
+  (`git rev-parse --short <branch>`) among the commits: the run that made them ended there without
   pushing, and the loop's checkout adopts them (it checks the branch out at its local tip and
   merges origin's copy in when they diverged), so the builder carries that work on and the gate
   reviews it before anything is pushed. Continue such a pull request as ordinary work. A clean
@@ -44,7 +46,8 @@ or until it is more than $INPUTS.claim_hours hours old.
   `git merge-tree --write-tree <branch> origin/<branch>`. Exit 1
   means a conflict. Any other non-zero exit is an error, not a conflict: say it in `reason` and
   park nothing for it. A missing local branch is ordinary checkout work. The loop cannot adopt
-  conflicting or uncommitted work safely. Label the pull request `needs-owner` and
+  conflicting or uncommitted work safely, nor unpushed commits that no kept claim names at the
+  branch's current tip: their run may still be working, or died without saying so; park those too. Label the pull request `needs-owner` and
   comment once with the worktree or the commits and what is in the way, so no later lap trips on
   it again. Then choose the next move.
 

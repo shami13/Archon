@@ -1,9 +1,10 @@
 /**
  * Put the run's checkout on the branch of the pull request a `continue` move finishes.
  *
- * Another worktree may have that branch checked out: a run that failed or ended. This lap holds
- * the item's claim, so the run that made any work on the branch is no longer live (its kept
- * claim would still win the item otherwise). Commits that only this machine has are adopted: the
+ * Another worktree may have that branch checked out: a run that failed or ended. Commits that
+ * only this machine has are adopted when a kept claim (the note a run's release leaves as it ends)
+ * names the branch at its current tip, which proves the run that made them ended there; a claim
+ * expiring by age proves nothing, as a run may outlive it. Adopted, the
  * branch is checked out at its local tip, with origin's copy merged in when the two diverged,
  * so the builder carries that work on and the gate reviews it before anything is pushed
  * (shami13/Archon#22). Uncommitted changes in a holder, a merge that conflicts, or an origin
@@ -13,8 +14,10 @@
  *
  * Bound inputs (`with:` bindings, canonical text in env):
  * - INPUTS_PR: the pull request URL the move continues.
+ * - INPUTS_TARGET: the work item URL, whose comments (with the pull request's) hold kept claims.
  */
 import { canonicalRepoOfOrigin } from '../../.shared/builder-report.ts';
+import { CLAIM_PREFIX, KEPT_NOTE, comments, workItem } from '../../.shared/claims.ts';
 import { pullRefOf } from '../../.shared/external-review.ts';
 import { forgeSource, sameRepo } from '../../.shared/forge.ts';
 import { holders, unsavedParts, unsavedWork } from '../../.shared/held-branch.ts';
@@ -27,18 +30,36 @@ function git(cwd: string, args: string[]): string {
   return result.stdout.toString().trim();
 }
 
-/** Check `branch` out in `cwd` at origin's commit, unless work that exists only here is in the way. */
-export function takeBranch(branch: string, cwd: string): { ok: 'true' | 'false'; reason: string } {
+/**
+ * Whether a run's release left a kept claim naming `branch` with `commit` as its newest unpushed
+ * commit: positive evidence that the run which made that work has ended, at exactly this tip.
+ */
+export type KeptReceipt = (branch: string, commit: string) => boolean;
+
+/** A kept-claim receipt read from the comments' bodies (the work item's and the pull request's). */
+export function receiptIn(bodies: readonly string[]): KeptReceipt {
+  return (branch, commit) =>
+    bodies.some(body => body.startsWith(CLAIM_PREFIX) && body.includes(KEPT_NOTE) && body.includes(`${branch} has `) && body.includes(commit));
+}
+
+/**
+ * Check `branch` out in `cwd` at origin's commit, unless work that exists only here is in the way.
+ * Unpushed commits are adopted only with `kept` evidence that their run ended at this tip; claims
+ * expire by the clock, and a run past its claim's age may still be working.
+ */
+export function takeBranch(branch: string, cwd: string, kept: KeptReceipt = () => false): { ok: 'true' | 'false'; reason: string } {
   if (git(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']) === branch) return { ok: 'true', reason: `the checkout is already on ${branch}` };
   const held = holders(branch, cwd);
   // Read before the check: the branch moves below only while it is still this commit.
   const tip = tipOf(branch, cwd);
   const parts = unsavedParts(branch, held, cwd);
-  if (parts.listed && parts.dirty.length === 0 && parts.commits.length > 0) return adoptBranch(branch, tip, held, parts.commits, cwd);
+  const ended = parts.commits.length > 0 && kept(branch, parts.commits[0]);
+  if (parts.listed && parts.dirty.length === 0 && ended) return adoptBranch(branch, tip, held, parts.commits, cwd);
   const unsaved = unsavedWork(branch, held, cwd);
   if (unsaved !== undefined) {
     const where = held.length > 0 ? ` (checked out in ${held.join(', ')})` : '';
-    return { ok: 'false', reason: `${branch}${where} holds work no remote has: ${unsaved}; this lap leaves the item` };
+    const proof = parts.commits.length > 0 && !ended ? '; no kept claim shows the run that made it ended at this tip' : '';
+    return { ok: 'false', reason: `${branch}${where} holds work no remote has: ${unsaved}${proof}; this lap leaves the item` };
   }
   if (Bun.spawnSync(['git', '-C', cwd, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).exitCode !== 0) {
     throw new Error(`origin has no branch ${branch}; there is nothing to check out`);
@@ -146,7 +167,9 @@ function checkout(): void {
     emit({ ok: 'false', branch: pr.head, reason: `${url} has its head outside ${origin.path}; this loop pushes to origin only` });
     return;
   }
-  emit({ ...takeBranch(pr.head, process.cwd()), branch: pr.head });
+  const items = [...new Set([trimmed(process.env.INPUTS_TARGET), url].filter(item => item !== ''))];
+  const bodies = items.flatMap(item => comments(workItem(item)).map(comment => (typeof comment.body === 'string' ? comment.body : '')));
+  emit({ ...takeBranch(pr.head, process.cwd(), receiptIn(bodies)), branch: pr.head });
 }
 
 if (import.meta.main) {

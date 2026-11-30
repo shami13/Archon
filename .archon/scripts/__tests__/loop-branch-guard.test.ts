@@ -376,6 +376,38 @@ describe('hostRun', () => {
     writeFileSync(broken, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     expect(hostLivePaths(JSON.stringify([broken]))).toBeUndefined();
   });
+
+  it('counts the worktree a pending native adoption reserves before it records its own path', () => {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-adopt-')));
+    const script = (name: string, body: string): string => {
+      const path = join(dir, name);
+      writeFileSync(path, `#!/bin/sh\ncat <<'JSON'\n${body}\nJSON\n`, { mode: 0o755 });
+      return JSON.stringify([path]);
+    };
+    const ended = { id: 'aaaa1111', status: 'failed', working_path: '/w/ended' };
+    const adopter = { id: 'bbbb2222', status: 'pending', working_path: null, adopted_from_run_id: 'aaaa1111' };
+    expect(hostLivePaths(script('adopt.sh', JSON.stringify({ total: 2, runs: [ended, adopter] })))).toEqual(['/w/ended']);
+    // The adopted run is not in the listing: its reservation can't be read, which proves nothing.
+    expect(hostLivePaths(script('orphan.sh', JSON.stringify({ total: 1, runs: [adopter] })))).toBeUndefined();
+    // An adopted run that never recorded a worktree reserves nothing.
+    const pathless = { id: 'aaaa1111', status: 'failed', working_path: null };
+    expect(hostLivePaths(script('pathless.sh', JSON.stringify({ total: 2, runs: [pathless, adopter] })))).toEqual([]);
+  });
+
+  it('reserves nothing for a supersession, which starts in a fresh checkout, but keeps its own path', () => {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-supersede-')));
+    const script = (name: string, body: string): string => {
+      const path = join(dir, name);
+      writeFileSync(path, `#!/bin/sh\ncat <<'JSON'\n${body}\nJSON\n`, { mode: 0o755 });
+      return JSON.stringify([path]);
+    };
+    const supersede = { metadata: { continuation: { mode: 'supersede' } }, adopted_from_run_id: 'aaaa1111' };
+    const ended = { id: 'aaaa1111', status: 'failed', working_path: '/w/ended' };
+    const fresh = { id: 'bbbb2222', status: 'running', working_path: '/w/fresh', ...supersede };
+    expect(hostLivePaths(script('with.sh', JSON.stringify({ total: 2, runs: [ended, fresh] })))).toEqual(['/w/fresh']);
+    const starting = { id: 'cccc3333', status: 'pending', working_path: null, ...supersede };
+    expect(hostLivePaths(script('without.sh', JSON.stringify({ total: 1, runs: [starting] })))).toEqual([]);
+  });
 });
 
 describe('gateCause', () => {

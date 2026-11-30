@@ -124,6 +124,15 @@ if (import.meta.main) {
   try {
     review();
   } catch (error) {
-    refuse(error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    // release names this when the run keeps unpushed work, so a Codex outage reads apart from a review dispute.
+    try {
+      const dir = join(artifactsDir(), 'pre-review');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'failed.json'), `${JSON.stringify({ error: message })}\n`);
+    } catch {
+      // The record is a courtesy; the refusal below is what fails the gate.
+    }
+    refuse(message);
   }
 }

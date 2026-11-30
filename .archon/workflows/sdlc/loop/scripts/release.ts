@@ -13,13 +13,48 @@
  * - INPUTS_TARGET, INPUTS_PR: the work item and the pull request the move continued.
  */
 
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { CLAIM_PREFIX, KEPT_NOTE, comments, editComment, workItem } from '../../.shared/claims.ts';
 import { unsavedWork, visitedBranches } from '../../.shared/held-branch.ts';
-import { report, trimmed } from '../../.shared/io.ts';
+import { artifactsDir, report, trimmed } from '../../.shared/io.ts';
 
 /** The claim body that stays live and names the work it keeps; a resumed run's earlier note is replaced. */
-export function keptClaim(body: string, unsaved: string): string {
-  return `${body.split(KEPT_NOTE, 1)[0]}${KEPT_NOTE}${unsaved}. Resume the run, or push or discard that work, then edit this comment to start with \`Loop claim released\`.`;
+export function keptClaim(body: string, unsaved: string, cause = ''): string {
+  const why = cause === '' ? '' : ` Nothing was pushed because ${cause}.`;
+  return `${body.split(KEPT_NOTE, 1)[0]}${KEPT_NOTE}${unsaved}.${why} Resume the run, or push or discard that work, then edit this comment to start with \`Loop claim released\`. Once this claim expires, the next lap that continues the pull request adopts that work and reviews it before pushing.`;
+}
+
+/**
+ * Why the pre-push gate pushed nothing, from this run's pre-review records in `dir`: the newer of
+ * a failed review (`failed.json`, e.g. Codex down or over its limit) and the last review's blocking
+ * findings (`latest.json`). Empty when neither says.
+ */
+export function gateCause(dir: string): string {
+  const failed = join(dir, 'failed.json');
+  const latest = join(dir, 'latest.json');
+  const age = (path: string): number => (existsSync(path) ? statSync(path).mtimeMs : -1);
+  try {
+    if (age(failed) >= 0 && age(failed) >= age(latest)) {
+      // Never the raw error: git's stderr can carry a credential from origin's URL, and this goes to GitHub.
+      const { error } = JSON.parse(readFileSync(failed, 'utf8')) as { error?: unknown };
+      const limited = /usage limit|rate limit|quota/i.test(String(error));
+      return limited
+        ? 'the pre-push review failed: Codex reported a usage limit (details in the run\'s pre-review/failed.json)'
+        : 'the pre-push review failed before a verdict (details in the run\'s pre-review/failed.json)';
+    }
+    if (age(latest) >= 0) {
+      const review = JSON.parse(readFileSync(latest, 'utf8')) as { head?: string; findings?: { priority?: string; title?: string }[] };
+      const blocking = (review.findings ?? []).filter(finding => ['P0', 'P1', 'P2'].includes(finding.priority ?? ''));
+      if (blocking.length > 0) {
+        const titles = blocking.map(finding => `${finding.priority ?? ''} ${finding.title ?? ''}`.trim()).join('; ');
+        return `Codex still had ${String(blocking.length)} blocking finding(s) on ${(review.head ?? '').slice(0, 7)} after the last round: ${titles}`;
+      }
+    }
+  } catch {
+    return '';
+  }
+  return '';
 }
 
 /** What the run's checkout leaves that no remote has, or undefined when its claim can be released. */
@@ -47,12 +82,13 @@ function release(): void {
       /^\s/.test(comment.body.slice(`${CLAIM_PREFIX}${run}`.length) || ' ')
   );
   const unsaved = own.length > 0 ? leftBehind(process.cwd()) : undefined;
+  const cause = unsaved !== undefined ? gateCause(join(artifactsDir(), 'pre-review')) : '';
   for (const comment of own) {
     editComment(
       item,
       comment.id as number,
       unsaved !== undefined
-        ? keptClaim(comment.body as string, unsaved)
+        ? keptClaim(comment.body as string, unsaved, cause)
         : `Loop claim released: run ${run} ended. Its \`Loop review:\` comment, if any, says what it did.`
     );
   }

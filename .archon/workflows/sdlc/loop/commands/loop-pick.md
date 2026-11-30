@@ -29,12 +29,27 @@ or until it is more than $INPUTS.claim_hours hours old.
   the two changes touch in different places do not count: the default branch merges in cleanly. When every
   actionable item is claimed or overlaps a claimed area, the route is `none`.
 - A pull request still open from an earlier run whose claim was released is ordinary work for rule 1.
-- Never choose to continue a pull request whose branch holds work only this machine has: run
-  `git worktree list --porcelain`, and when another worktree has the branch checked out with
-  uncommitted changes (`git -C <worktree> status --porcelain`), or the branch has commits no origin
-  ref has (`git rev-list <branch> --not --remotes=origin`), leave it to the run that made that work
-  and say so in `reason`, naming the worktree and the commits. A clean, pushed worktree on the
-  branch is no obstacle: the loop detaches it before the builder starts.
+- Commits on a pull request's branch that no origin ref has (`git rev-list <branch> --not --remotes=origin`)
+  are no obstacle once no live claim covers the item and a kept claim on the item or the pull
+  request (a claim comment with `Kept as the run ended`) names the branch with its current tip
+  (`git rev-parse --short <branch>`) among the commits: the run that made them ended there without
+  pushing, and the loop's checkout adopts them (it checks the branch out at its local tip and
+  merges origin's copy in when they diverged), so the builder carries that work on and the gate
+  reviews it before anything is pushed. Continue such a pull request as ordinary work. A clean
+  worktree on the branch is no obstacle either: the loop detaches it before the builder starts.
+- Do not continue a pull request whose branch another worktree has checked out with uncommitted
+  changes (`git worktree list --porcelain`, then `git -C <worktree> status --porcelain`), or whose
+  local branch conflicts with origin's copy. Check that only when the local branch exists
+  (`git rev-parse --verify --quiet refs/heads/<branch>`) and has commits origin lacks: run
+  `git fetch origin +refs/heads/<branch>:refs/remotes/origin/<branch>` and go on only when it
+  succeeds (a failed fetch is an error, not a conflict), then
+  `git merge-tree --write-tree <branch> origin/<branch>`. Exit 1
+  means a conflict. Any other non-zero exit is an error, not a conflict: say it in `reason` and
+  park nothing for it. A missing local branch is ordinary checkout work. The loop cannot adopt
+  conflicting or uncommitted work safely, nor unpushed commits that no kept claim names at the
+  branch's current tip: their run may still be working, or died without saying so; park those too. Label the pull request `needs-owner` and
+  comment once with the worktree or the commits and what is in the way, so no later lap trips on
+  it again. Then choose the next move.
 
 After you choose, the loop claims the item for you; if another run claimed it in the same
 moment, the oldest claim keeps it and this run does nothing. You never write claim comments

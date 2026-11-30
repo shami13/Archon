@@ -64,6 +64,21 @@ function advertised(cwd: string): string[] | undefined {
  * branch's commits beyond the cached origin refs are named with that reason.
  */
 export function unsavedWork(branch: string, worktrees: readonly string[], cwd: string): string | undefined {
+  const { listed, commits, dirty } = unsavedParts(branch, worktrees, cwd);
+  const parts = [
+    ...(listed ? [] : [`origin could not be listed, so no commit of ${branch} is proven saved`]),
+    ...(commits.length > 0 ? [`${branch} has ${String(commits.length)} commit(s) no origin ref has: ${commits.join(', ')}`] : []),
+    ...dirty.map(worktree => `${worktree} has uncommitted changes`),
+  ];
+  return parts.length === 0 ? undefined : parts.join('; ');
+}
+
+/** What `unsavedWork` describes, as parts: whether origin could be listed, the local-only commits, the dirty worktrees. */
+export function unsavedParts(
+  branch: string,
+  worktrees: readonly string[],
+  cwd: string
+): { listed: boolean; commits: string[]; dirty: string[] } {
   // A failed fetch (the branch was never pushed, or origin is down) leaves the older objects: that only over-reports.
   git(cwd, ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
   const exists = git(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok;
@@ -79,12 +94,7 @@ export function unsavedWork(branch: string, worktrees: readonly string[], cwd: s
     commits = listing.stdout.toString().split('\n').filter(Boolean);
   }
   const dirty = worktrees.filter(worktree => must(worktree, ['status', '--porcelain', '--untracked-files=all']) !== '');
-  const parts = [
-    ...(remote === undefined ? [`origin could not be listed, so no commit of ${branch} is proven saved`] : []),
-    ...(commits.length > 0 ? [`${branch} has ${String(commits.length)} commit(s) no origin ref has: ${commits.join(', ')}`] : []),
-    ...dirty.map(worktree => `${worktree} has uncommitted changes`),
-  ];
-  return parts.length === 0 ? undefined : parts.join('; ');
+  return { listed: remote !== undefined, commits, dirty };
 }
 
 /**

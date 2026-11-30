@@ -147,6 +147,7 @@ nodes:
     when: "$claim.output.held == 'true' && $pick.output.route == 'continue'"
     with:
       pr: "$pick.output.pr"
+      target: "$pick.output.target"
     output_format:
       type: object
       properties:

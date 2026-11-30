@@ -1,11 +1,15 @@
 /**
  * Put the run's checkout on the branch of the pull request a `continue` move finishes.
  *
- * Another worktree may have that branch checked out: a run that failed or ended. When the
- * branch or that worktree holds work no remote has (commits origin lacks, uncommitted
- * changes), the lap leaves the item (`ok: "false"`, the reason names the work) and nothing
- * moves. Otherwise each holder is detached at the commit it had, and the branch is checked
- * out here at origin's commit, so the builder starts on it and never forces a checkout.
+ * Another worktree may have that branch checked out: a run that failed or ended. This lap holds
+ * the item's claim, so the run that made any work on the branch is no longer live (its kept
+ * claim would still win the item otherwise). Commits that only this machine has are adopted: the
+ * branch is checked out at its local tip, with origin's copy merged in when the two diverged,
+ * so the builder carries that work on and the gate reviews it before anything is pushed
+ * (shami13/Archon#22). Uncommitted changes in a holder, a merge that conflicts, or an origin
+ * that cannot be listed still make the lap leave the item (`ok: "false"`, the reason names the
+ * work) with nothing moved. Without local-only work each holder is detached at the commit it
+ * had, and the branch is checked out here at origin's commit. The builder never forces a checkout.
  *
  * Bound inputs (`with:` bindings, canonical text in env):
  * - INPUTS_PR: the pull request URL the move continues.
@@ -13,7 +17,7 @@
 import { canonicalRepoOfOrigin } from '../../.shared/builder-report.ts';
 import { pullRefOf } from '../../.shared/external-review.ts';
 import { forgeSource, sameRepo } from '../../.shared/forge.ts';
-import { holders, unsavedWork } from '../../.shared/held-branch.ts';
+import { holders, unsavedParts, unsavedWork } from '../../.shared/held-branch.ts';
 import { emit, refuse, trimmed } from '../../.shared/io.ts';
 import { viewPr } from '../../.shared/pr.ts';
 
@@ -29,10 +33,12 @@ export function takeBranch(branch: string, cwd: string): { ok: 'true' | 'false';
   const held = holders(branch, cwd);
   // Read before the check: the branch moves below only while it is still this commit.
   const tip = tipOf(branch, cwd);
+  const parts = unsavedParts(branch, held, cwd);
+  if (parts.listed && parts.dirty.length === 0 && parts.commits.length > 0) return adoptBranch(branch, tip, held, parts.commits, cwd);
   const unsaved = unsavedWork(branch, held, cwd);
   if (unsaved !== undefined) {
     const where = held.length > 0 ? ` (checked out in ${held.join(', ')})` : '';
-    return { ok: 'false', reason: `${branch}${where} holds work no remote has: ${unsaved}; this lap leaves the item to the run that made it` };
+    return { ok: 'false', reason: `${branch}${where} holds work no remote has: ${unsaved}; this lap leaves the item` };
   }
   if (Bun.spawnSync(['git', '-C', cwd, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).exitCode !== 0) {
     throw new Error(`origin has no branch ${branch}; there is nothing to check out`);
@@ -43,6 +49,54 @@ export function takeBranch(branch: string, cwd: string): { ok: 'true' | 'false';
 function tipOf(branch: string, cwd: string): string {
   const result = Bun.spawnSync(['git', '-C', cwd, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { stdout: 'pipe' });
   return result.exitCode === 0 ? result.stdout.toString().trim() : '';
+}
+
+/**
+ * Take `branch` here at its local tip, keeping the commits an ended run left unpushed. The
+ * holders are detached first; the branch is checked out only while it is still `tip`. When
+ * origin's copy has commits the tip lacks, origin is merged in (never rebased, so nothing is
+ * force-pushed later); a merge that conflicts is aborted and the lap leaves the item.
+ */
+export function adoptBranch(
+  branch: string,
+  tip: string,
+  held: readonly string[],
+  commits: readonly string[],
+  cwd: string
+): { ok: 'true' | 'false'; reason: string } {
+  for (const worktree of held) git(worktree, ['checkout', '--quiet', '--detach']);
+  const before = git(cwd, ['rev-parse', 'HEAD']);
+  const back = Bun.spawnSync(['git', '-C', cwd, 'symbolic-ref', '--quiet', '--short', 'HEAD'], { stdout: 'pipe' }).stdout.toString().trim() || before;
+  const taken = Bun.spawnSync(['git', '-C', cwd, 'checkout', '--quiet', branch], { stderr: 'pipe' });
+  if (taken.exitCode !== 0) {
+    return { ok: 'false', reason: `${branch} could not be checked out here (${taken.stderr.toString().trim()}); this lap leaves the item` };
+  }
+  const now = git(cwd, ['rev-parse', 'HEAD']);
+  if (now !== tip) {
+    git(cwd, ['checkout', '--quiet', back]);
+    return { ok: 'false', reason: `${branch} moved while this lap checked it (now ${now.slice(0, 7)}); this lap leaves the item` };
+  }
+  const remote = `refs/remotes/origin/${branch}`;
+  const onOrigin = Bun.spawnSync(['git', '-C', cwd, 'rev-parse', '--verify', '--quiet', remote]).exitCode === 0;
+  let merged = '';
+  if (onOrigin && Bun.spawnSync(['git', '-C', cwd, 'merge-base', '--is-ancestor', remote, 'HEAD']).exitCode !== 0) {
+    const merge = Bun.spawnSync(['git', '-C', cwd, 'merge', '--quiet', '--no-edit', remote], { stdout: 'pipe', stderr: 'pipe' });
+    if (merge.exitCode !== 0) {
+      Bun.spawnSync(['git', '-C', cwd, 'merge', '--abort']);
+      git(cwd, ['checkout', '--quiet', back]);
+      return {
+        ok: 'false',
+        reason: `${branch} holds ${String(commits.length)} unpushed commit(s) (${commits.join(', ')}) that conflict with origin/${branch}; this lap leaves the item`,
+      };
+    }
+    merged = `, merged origin/${branch} into it`;
+  }
+  if (onOrigin) git(cwd, ['branch', '--quiet', `--set-upstream-to=origin/${branch}`, branch]);
+  const detached = held.length > 0 ? `; detached ${held.join(', ')}` : '';
+  return {
+    ok: 'true',
+    reason: `adopted ${branch} at ${tip.slice(0, 7)} with ${String(commits.length)} commit(s) an ended run left unpushed (${commits.join(', ')})${merged}${detached}`,
+  };
 }
 
 /**

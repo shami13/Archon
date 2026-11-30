@@ -17,7 +17,7 @@ import { pushesCommit } from '../../workflows/sdlc/.shared/builder-report';
 import { holders } from '../../workflows/sdlc/.shared/held-branch';
 import { workability } from '../../workflows/sdlc/.shared/workable';
 import { moveBranch, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
-import { keptClaim, leftBehind } from '../../workflows/sdlc/loop/scripts/release';
+import { gateCause, keptClaim, leftBehind } from '../../workflows/sdlc/loop/scripts/release';
 
 const trackTempRoot = trackTempRoots();
 const PRE_REVIEW = join(import.meta.dir, '../../workflows/sdlc/loop/scripts/pre-review.ts');
@@ -65,17 +65,58 @@ describe('pushesCommit', () => {
 });
 
 describe('takeBranch', () => {
-  it('leaves a branch whose holder has a commit no remote has, and moves nothing', () => {
+  it("adopts an ended run's unpushed commit at the local tip, detaching its clean worktree (#22)", () => {
     const { earlier, lap } = repository();
     const unpushed = commit(earlier, 'fix');
     const tip = git(earlier, 'rev-parse', 'feat');
     const result = takeBranch('feat', lap);
-    expect(result.ok).toBe('false');
-    expect(result.reason).toContain(earlier);
+    expect(result.ok).toBe('true');
+    expect(result.reason).toContain(`adopted feat at ${tip.slice(0, 7)} with 1 commit(s)`);
     expect(result.reason).toContain(unpushed);
+    expect(result.reason).toContain(`detached ${earlier}`);
+    expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
+    expect(git(lap, 'rev-parse', 'HEAD')).toBe(tip);
+    expect(git(earlier, 'rev-parse', 'HEAD')).toBe(tip);
+    expect(holders('feat', lap)).toEqual([]);
+  });
+
+  it('merges origin in when the unpushed branch and origin diverged, never rewriting either side', () => {
+    const { root, earlier, lap } = repository();
+    git(lap, 'config', 'user.name', 't');
+    git(lap, 'config', 'user.email', 't@example.com');
+    const local = commit(earlier, 'local fix');
+    git(earlier, 'checkout', '-q', '--detach');
+    const other = join(root, 'other');
+    git(root, 'clone', '-q', join(root, 'origin.git'), other);
+    git(other, 'checkout', '-q', 'feat');
+    writeFileSync(join(other, 'other.txt'), 'elsewhere');
+    git(other, 'add', 'other.txt');
+    git(other, 'commit', '-q', '-m', 'pushed elsewhere');
+    const remote = git(other, 'rev-parse', '--short', 'HEAD');
+    git(other, 'push', '-q', 'origin', 'feat');
+    const result = takeBranch('feat', lap);
+    expect(result.ok).toBe('true');
+    expect(result.reason).toContain('merged origin/feat into it');
+    expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
+    expect(spawnSync('git', ['merge-base', '--is-ancestor', local, 'HEAD'], { cwd: lap }).status).toBe(0);
+    expect(spawnSync('git', ['merge-base', '--is-ancestor', remote, 'HEAD'], { cwd: lap }).status).toBe(0);
+  });
+
+  it('leaves an unpushed branch that conflicts with origin, and moves nothing', () => {
+    const { root, earlier, lap } = repository();
+    const local = commit(earlier, 'local fix');
+    git(earlier, 'checkout', '-q', '--detach');
+    const other = join(root, 'other');
+    git(root, 'clone', '-q', join(root, 'origin.git'), other);
+    git(other, 'checkout', '-q', 'feat');
+    commit(other, 'conflicting fix');
+    git(other, 'push', '-q', 'origin', 'feat');
+    const result = takeBranch('feat', lap);
+    expect(result.ok).toBe('false');
+    expect(result.reason).toContain('conflict with origin/feat');
     expect(git(lap, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lap-2');
-    expect(git(earlier, 'rev-parse', 'feat')).toBe(tip);
-    expect(holders('feat', lap)).toEqual([earlier]);
+    expect(git(lap, 'rev-parse', '--short', 'feat')).toBe(local);
+    expect(git(lap, 'status', '--porcelain')).toBe('');
   });
 
   it('does not count a commit as saved because a stale remote-tracking ref names it', () => {
@@ -88,10 +129,12 @@ describe('takeBranch', () => {
     git(root, 'clone', '-q', join(root, 'origin.git'), other);
     git(other, 'push', '-q', 'origin', '--delete', 'archive');
     git(earlier, 'checkout', '-q', '--detach');
+    // Counted as saved, the branch would be reset to origin's commit and lose `kept`; it is adopted instead.
     const result = takeBranch('feat', lap);
-    expect(result.ok).toBe('false');
+    expect(result.ok).toBe('true');
+    expect(result.reason).toContain('adopted feat');
     expect(result.reason).toContain(kept);
-    expect(git(lap, 'rev-parse', '--short', 'feat')).toBe(kept);
+    expect(git(lap, 'rev-parse', '--short', 'HEAD')).toBe(kept);
   });
 
   it('proves nothing saved while origin cannot be listed', () => {
@@ -188,6 +231,41 @@ describe('release', () => {
     const second = keptClaim(first, 'feat has 2 commit(s) no origin ref has: 9aa1111, 4f75080');
     expect(second).toContain('9aa1111');
     expect(second.match(/Kept as the run ended/g)).toHaveLength(1);
+  });
+
+  it('says why nothing was pushed and that a later lap adopts the work', () => {
+    const body = keptClaim(`${CLAIM_PREFIX}run-1`, 'feat has 1 commit(s) no origin ref has: 4f75080', 'the pre-push review failed: codex: usage limit');
+    expect(body).toContain('Nothing was pushed because the pre-push review failed: codex: usage limit.');
+    expect(body).toContain('the next lap that continues the pull request adopts that work');
+  });
+});
+
+describe('gateCause', () => {
+  function records(): string {
+    return trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-gate-cause-')));
+  }
+
+  it('names a failed review, such as Codex over its limit', () => {
+    const dir = records();
+    writeFileSync(join(dir, 'failed.json'), JSON.stringify({ error: 'codex exited 1: usage limit reached' }));
+    expect(gateCause(dir)).toBe('the pre-push review failed: codex exited 1: usage limit reached');
+  });
+
+  it("names the last review's blocking findings", () => {
+    const dir = records();
+    const findings = [
+      { priority: 'P1', title: 'Drops the saved list' },
+      { priority: 'P3', title: 'Naming' },
+    ];
+    writeFileSync(join(dir, 'latest.json'), JSON.stringify({ head: 'abcdef1234567', findings }));
+    expect(gateCause(dir)).toBe('Codex still had 1 blocking finding(s) on abcdef1 after the last round: P1 Drops the saved list');
+  });
+
+  it('says nothing without records, or when the last review was clean', () => {
+    const dir = records();
+    expect(gateCause(dir)).toBe('');
+    writeFileSync(join(dir, 'latest.json'), JSON.stringify({ head: 'abcdef1', findings: [{ priority: 'P3', title: 'Naming' }] }));
+    expect(gateCause(dir)).toBe('');
   });
 });
 

@@ -29,12 +29,18 @@ or until it is more than $INPUTS.claim_hours hours old.
   the two changes touch in different places do not count: the default branch merges in cleanly. When every
   actionable item is claimed or overlaps a claimed area, the route is `none`.
 - A pull request still open from an earlier run whose claim was released is ordinary work for rule 1.
-- Never choose to continue a pull request whose branch holds work only this machine has: run
-  `git worktree list --porcelain`, and when another worktree has the branch checked out with
-  uncommitted changes (`git -C <worktree> status --porcelain`), or the branch has commits no origin
-  ref has (`git rev-list <branch> --not --remotes=origin`), leave it to the run that made that work
-  and say so in `reason`, naming the worktree and the commits. A clean, pushed worktree on the
-  branch is no obstacle: the loop detaches it before the builder starts.
+- Commits on a pull request's branch that no origin ref has (`git rev-list <branch> --not --remotes=origin`)
+  are no obstacle once no live claim covers the item: the run that made them ended without
+  pushing, and the loop's checkout adopts them (it checks the branch out at its local tip and
+  merges origin's copy in when they diverged), so the builder carries that work on and the gate
+  reviews it before anything is pushed. Continue such a pull request as ordinary work. A clean
+  worktree on the branch is no obstacle either: the loop detaches it before the builder starts.
+- Do not continue a pull request whose branch another worktree has checked out with uncommitted
+  changes (`git worktree list --porcelain`, then `git -C <worktree> status --porcelain`), or whose
+  local branch conflicts with origin's copy (`git merge-tree --write-tree <branch> origin/<branch>`
+  exits non-zero). The loop cannot adopt that work safely. Label the pull request `needs-owner` and
+  comment once with the worktree or the commits and what is in the way, so no later lap trips on
+  it again. Then choose the next move.
 
 After you choose, the loop claims the item for you; if another run claimed it in the same
 moment, the oldest claim keeps it and this run does nothing. You never write claim comments

@@ -75,17 +75,20 @@ export function receiptIn(
       if (!body.includes(`${branch} has `) || !body.includes(commit)) return false;
       const run = read(body.slice(CLAIM_PREFIX.length).split(/\s/, 1)[0] ?? '');
       if (run === undefined || !TERMINAL.has(run.status) || !holders.every(holder => same(holder, run.workingPath))) return false;
-      // The ended run's worktree may have been reused by a run that is live now.
+      // The ended run's worktree may have been reused by a run that is live now, or cancelled and still finishing.
       const busy = holders.length === 0 ? [] : live();
       return busy !== undefined && !holders.some(holder => busy.some(path => same(path, holder)));
     });
 }
 
-/** The host's states of a run that has not ended. */
-const LIVE = ['pending', 'running', 'paused'];
+/**
+ * The host's states of a run not proven stopped: those not ended, and `cancelled`, as the host
+ * cancels cooperatively and a cancelled executor may still be finishing a command in its worktree.
+ */
+const LIVE = ['pending', 'running', 'paused', 'cancelled'];
 
 /**
- * The worktrees of every run the host has not ended, from one complete listing
+ * The worktrees of every run the host has not proven stopped (`LIVE`), from one complete listing
  * (`workflow runs --all --json`, filtered here, so no run slips between two reads), or undefined
  * when the host cannot be asked or the listing is short of its `total`: a partial list proves nothing.
  */

@@ -124,10 +124,18 @@ describe('takeBranch', () => {
   });
 
   it("leaves an ended run's worktree that a live run reuses now, or when the host cannot list live runs", () => {
-    const { earlier, lap } = repository();
+    const { root, earlier, lap } = repository();
+    const script = (name: string, body: string): string => {
+      const path = join(root, name);
+      writeFileSync(path, `#!/bin/sh\ncat <<'JSON'\n${body}\nJSON\n`, { mode: 0o755 });
+      return JSON.stringify([path]);
+    };
     const tip = commit(earlier, 'fix');
     const ended = (): { status: string; workingPath: string } => ({ status: 'failed', workingPath: earlier });
     expect(takeBranch('feat', lap, receiptIn([kept(tip)], ended, () => [earlier])).ok).toBe('false');
+    // Run A failed and left the receipt; run B reused A's worktree and was cancelled while a command still ran.
+    const cancelledReuser = takeBranch('feat', lap, receiptIn([kept(tip)], ended, () => hostLivePaths(script('reuser.sh', JSON.stringify({ total: 1, runs: [{ status: 'cancelled', working_path: earlier }] })))));
+    expect(cancelledReuser.ok).toBe('false');
     expect(takeBranch('feat', lap, receiptIn([kept(tip)], ended, () => undefined)).ok).toBe('false');
     expect(git(earlier, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
   });
@@ -338,10 +346,12 @@ describe('hostRun', () => {
       { status: 'running', working_path: '/w/live' },
       { status: 'paused', working_path: '/w/ci' },
       { status: 'pending', working_path: '/w/next' },
+      { status: 'cancelled', working_path: '/w/stopping' },
       { status: 'failed', working_path: '/w/ended' },
+      { status: 'completed', working_path: '/w/done' },
     ];
-    expect(hostLivePaths(script('all.sh', JSON.stringify({ total: 4, runs })))).toEqual(['/w/live', '/w/ci', '/w/next']);
-    expect(hostLivePaths(script('short.sh', JSON.stringify({ total: 5, runs })))).toBeUndefined();
+    expect(hostLivePaths(script('all.sh', JSON.stringify({ total: 6, runs })))).toEqual(['/w/live', '/w/ci', '/w/next', '/w/stopping']);
+    expect(hostLivePaths(script('short.sh', JSON.stringify({ total: 7, runs })))).toBeUndefined();
     expect(hostLivePaths(script('untotalled.sh', JSON.stringify({ runs })))).toBeUndefined();
     const broken = join(dir, 'broken.sh');
     writeFileSync(broken, '#!/bin/sh\nexit 1\n', { mode: 0o755 });

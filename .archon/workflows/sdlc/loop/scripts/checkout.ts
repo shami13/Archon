@@ -86,11 +86,12 @@ const LIVE = ['pending', 'running', 'paused'];
  * (`workflow runs --all --json`, filtered here, so no run slips between two reads), or undefined
  * when the host cannot be asked or the listing is short of its `total`: a partial list proves nothing.
  */
-export function hostLivePaths(command = process.env.ARCHON_CLI_COMMAND): string[] | undefined {
+export function hostLivePaths(command = process.env.ARCHON_CLI_COMMAND, cwd = primaryCheckout()): string[] | undefined {
   try {
     const parts = JSON.parse(command ?? '') as unknown;
     if (!Array.isArray(parts) || parts.length === 0 || !parts.every(part => typeof part === 'string' && part !== '')) return undefined;
     const result = Bun.spawnSync([...(parts as string[]), 'workflow', 'runs', '--all', '--limit', '1000000', '--json'], {
+      cwd,
       stdout: 'pipe',
       stderr: 'pipe',
     });
@@ -107,16 +108,27 @@ export function hostLivePaths(command = process.env.ARCHON_CLI_COMMAND): string[
 }
 
 /**
+ * The primary checkout of the repository `cwd` belongs to. The host CLI is asked from there: a lap's
+ * worktree lacks the repository's ignored env files, so asked from the worktree it could resolve a
+ * different run store than the host's.
+ */
+export function primaryCheckout(cwd = process.cwd()): string {
+  const common = Bun.spawnSync(['git', '-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { stdout: 'pipe' });
+  const dir = common.stdout.toString().trim();
+  return common.exitCode === 0 && dir.endsWith('/.git') ? dir.slice(0, -'/.git'.length) : cwd;
+}
+
+/**
  * A run as the host reads it (`<ARCHON_CLI_COMMAND> workflow get <run> --json`), so the host keeps
  * choosing the store and its path. Undefined when the run is unknown or the host cannot be asked.
  */
-export function hostRun(run: string, command = process.env.ARCHON_CLI_COMMAND): RunRecord | undefined {
+export function hostRun(run: string, command = process.env.ARCHON_CLI_COMMAND, cwd = primaryCheckout()): RunRecord | undefined {
   // An id is a hex string or a UUID; anything else, such as a leading `-`, never reaches argv.
   if (!/^[0-9A-Za-z][0-9A-Za-z-]{7,63}$/.test(run)) return undefined;
   try {
     const parts = JSON.parse(command ?? '') as unknown;
     if (!Array.isArray(parts) || parts.length === 0 || !parts.every(part => typeof part === 'string' && part !== '')) return undefined;
-    const result = Bun.spawnSync([...(parts as string[]), 'workflow', 'get', run, '--json'], { stdout: 'pipe', stderr: 'pipe' });
+    const result = Bun.spawnSync([...(parts as string[]), 'workflow', 'get', run, '--json'], { cwd, stdout: 'pipe', stderr: 'pipe' });
     if (result.exitCode !== 0) return undefined;
     const found = JSON.parse(result.stdout.toString()) as { status?: unknown; working_path?: unknown };
     if (typeof found.status !== 'string') return undefined;

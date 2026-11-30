@@ -7,7 +7,7 @@
  * its checkout stayed on its own branch.
  */
 import { describe, expect, it } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -16,7 +16,7 @@ import { CLAIM_PREFIX, KEPT_NOTE } from '../../workflows/sdlc/.shared/claims';
 import { pushesCommit } from '../../workflows/sdlc/.shared/builder-report';
 import { holders } from '../../workflows/sdlc/.shared/held-branch';
 import { workability } from '../../workflows/sdlc/.shared/workable';
-import { hostLivePaths, hostRun, moveBranch, receiptIn, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
+import { hostLivePaths, hostRun, moveBranch, primaryCheckout, receiptIn, takeBranch } from '../../workflows/sdlc/loop/scripts/checkout';
 import { gateCause, keptClaim, leftBehind } from '../../workflows/sdlc/loop/scripts/release';
 
 const trackTempRoot = trackTempRoots();
@@ -133,6 +133,7 @@ describe('takeBranch', () => {
     const { root, earlier, lap } = repository();
     git(lap, 'config', 'user.name', 't');
     git(lap, 'config', 'user.email', 't@example.com');
+    git(lap, 'config', 'commit.gpgsign', 'false');
     if (ffOnly) git(lap, 'config', 'merge.ff', 'only');
     const local = commit(earlier, 'local fix');
     git(earlier, 'checkout', '-q', '--detach');
@@ -156,6 +157,7 @@ describe('takeBranch', () => {
     const { root, earlier, lap } = repository();
     git(lap, 'config', 'user.name', 't');
     git(lap, 'config', 'user.email', 't@example.com');
+    git(lap, 'config', 'commit.gpgsign', 'false');
     const local = commit(earlier, 'local fix');
     git(earlier, 'checkout', '-q', '--detach');
     const other = join(root, 'other');
@@ -289,6 +291,20 @@ describe('release', () => {
     const body = keptClaim(`${CLAIM_PREFIX}run-1`, 'feat has 1 commit(s) no origin ref has: 4f75080', 'the pre-push review failed: codex: usage limit');
     expect(body).toContain('Nothing was pushed because the pre-push review failed: codex: usage limit.');
     expect(body).toContain('the next lap that continues the pull request adopts that work');
+  });
+});
+
+describe('primaryCheckout', () => {
+  it('names the main checkout from a lap worktree, where the host CLI is asked', () => {
+    const { root, lap } = repository();
+    expect(primaryCheckout(lap)).toBe(realpathSync(join(root, 'main')));
+  });
+
+  it('runs the host CLI from the checkout it is given', () => {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-cwd-')));
+    const cli = join(dir, 'cli.sh');
+    writeFileSync(cli, '#!/bin/sh\nprintf \'{"status":"failed","working_path":"%s"}\' "$(pwd -P)"\n', { mode: 0o755 });
+    expect(hostRun('07bbe00016645d8b654eb6ba39f63a22', JSON.stringify([cli]), dir)?.workingPath).toBe(realpathSync(dir));
   });
 });
 

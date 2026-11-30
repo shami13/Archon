@@ -3,8 +3,8 @@
  *
  * Another worktree may have that branch checked out: a run that failed or ended. Commits that
  * only this machine has are adopted when a kept claim (the note a run's release leaves as it ends)
- * names the branch at its current tip and the run store says that run is terminal now, which proves
- * it ended there and was not resumed; a claim expiring by age proves nothing, as a run may outlive it. Adopted, the
+ * names the branch at its current tip, the host's run store says that run is terminal now, and any
+ * worktree holding the branch is that run's own, which proves nobody works on it now; a claim expiring by age proves nothing, as a run may outlive it. Adopted, the
  * branch is checked out at its local tip, with origin's copy merged in when the two diverged,
  * so the builder carries that work on and the gate reviews it before anything is pushed
  * (shami13/Archon#22). Uncommitted changes in a holder, a merge that conflicts, or an origin
@@ -16,9 +16,7 @@
  * - INPUTS_PR: the pull request URL the move continues.
  * - INPUTS_TARGET: the work item URL, whose comments (with the pull request's) hold kept claims.
  */
-import { Database } from 'bun:sqlite';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { canonicalRepoOfOrigin } from '../../.shared/builder-report.ts';
 import { CLAIM_PREFIX, KEPT_NOTE, comments, workItem } from '../../.shared/claims.ts';
 import { pullRefOf } from '../../.shared/external-review.ts';
@@ -35,46 +33,61 @@ function git(cwd: string, args: string[]): string {
 
 /**
  * Whether a run's release left a kept claim naming `branch` with `commit` as its newest unpushed
- * commit: positive evidence that the run which made that work has ended, at exactly this tip.
+ * commit, from a run that has ended and whose worktree is the only one holding the branch:
+ * positive evidence that nobody is working on that branch now.
  */
-export type KeptReceipt = (branch: string, commit: string) => boolean;
+export type KeptReceipt = (branch: string, commit: string, holders: readonly string[]) => boolean;
+
+/** A run as the host's run store gives it: its state and the worktree it ran in. */
+export interface RunRecord {
+  readonly status: string;
+  readonly workingPath: string;
+}
+
+/** The host run store's terminal states; a resumed run is `running` again. */
+const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+
+function same(left: string, right: string): boolean {
+  try {
+    return realpathSync(left) === realpathSync(right);
+  } catch {
+    return left === right;
+  }
+}
 
 /**
  * A kept-claim receipt read from the comments' bodies (the work item's and the pull request's). The
- * note alone is history: a failed run can be resumed at the same tip and leave it unchanged, so the
- * run it names must also be terminal now (`ended`, read from the run store).
+ * note alone is history: a failed run can be resumed at the same tip and leave it unchanged, and a
+ * later lap may hold the branch since. So the run it names must be terminal now in the host's run
+ * store (`read`), and every worktree holding the branch must be that run's own.
  */
-export function receiptIn(bodies: readonly string[], ended: (run: string) => boolean): KeptReceipt {
-  return (branch, commit) =>
-    bodies.some(
-      body =>
-        body.startsWith(CLAIM_PREFIX) &&
-        body.includes(KEPT_NOTE) &&
-        body.includes(`${branch} has `) &&
-        body.includes(commit) &&
-        ended(body.slice(CLAIM_PREFIX.length).split(/\s/, 1)[0] ?? '')
-    );
+export function receiptIn(bodies: readonly string[], read: (run: string) => RunRecord | undefined): KeptReceipt {
+  return (branch, commit, holders) =>
+    bodies.some(body => {
+      if (!body.startsWith(CLAIM_PREFIX) || !body.includes(KEPT_NOTE)) return false;
+      if (!body.includes(`${branch} has `) || !body.includes(commit)) return false;
+      const run = read(body.slice(CLAIM_PREFIX.length).split(/\s/, 1)[0] ?? '');
+      return run !== undefined && TERMINAL.has(run.status) && holders.every(holder => same(holder, run.workingPath));
+    });
 }
 
-/** The run store's terminal states (`consumer.py`'s ENDED); a resumed run is `running` again. */
-const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
-
 /**
- * Whether `run` has ended, by the Archon run store (`<ARCHON_HOME or ~/.archon>/archon.db`, read
- * only). An unknown run, or a store that cannot be read, proves nothing and counts as not ended.
+ * A run as the host reads it (`<ARCHON_CLI_COMMAND> workflow get <run> --json`), so the host keeps
+ * choosing the store and its path. Undefined when the run is unknown or the host cannot be asked.
  */
-export function runEnded(run: string, home = process.env.ARCHON_HOME || join(homedir(), '.archon')): boolean {
-  if (!/^[0-9a-f]{8,64}$/.test(run)) return false;
+export function hostRun(run: string, command = process.env.ARCHON_CLI_COMMAND): RunRecord | undefined {
+  // An id is a hex string or a UUID; anything else, such as a leading `-`, never reaches argv.
+  if (!/^[0-9A-Za-z][0-9A-Za-z-]{7,63}$/.test(run)) return undefined;
   try {
-    const db = new Database(join(home, 'archon.db'), { readonly: true });
-    try {
-      const row = db.query('SELECT status FROM remote_agent_workflow_runs WHERE id = ?').get(run) as { status?: string } | null;
-      return row !== null && TERMINAL.has(row.status ?? '');
-    } finally {
-      db.close();
-    }
+    const parts = JSON.parse(command ?? '') as unknown;
+    if (!Array.isArray(parts) || parts.length === 0 || !parts.every(part => typeof part === 'string' && part !== '')) return undefined;
+    const result = Bun.spawnSync([...(parts as string[]), 'workflow', 'get', run, '--json'], { stdout: 'pipe', stderr: 'pipe' });
+    if (result.exitCode !== 0) return undefined;
+    const found = JSON.parse(result.stdout.toString()) as { status?: unknown; working_path?: unknown };
+    if (typeof found.status !== 'string') return undefined;
+    return { status: found.status, workingPath: typeof found.working_path === 'string' ? found.working_path : '' };
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -89,12 +102,12 @@ export function takeBranch(branch: string, cwd: string, kept: KeptReceipt = () =
   // Read before the check: the branch moves below only while it is still this commit.
   const tip = tipOf(branch, cwd);
   const parts = unsavedParts(branch, held, cwd);
-  const ended = parts.commits.length > 0 && kept(branch, parts.commits[0]);
+  const ended = parts.commits.length > 0 && kept(branch, parts.commits[0], held);
   if (parts.listed && parts.dirty.length === 0 && ended) return adoptBranch(branch, tip, held, parts.commits, cwd);
   const unsaved = unsavedWork(branch, held, cwd);
   if (unsaved !== undefined) {
     const where = held.length > 0 ? ` (checked out in ${held.join(', ')})` : '';
-    const proof = parts.commits.length > 0 && !ended ? '; no kept claim shows the run that made it ended at this tip' : '';
+    const proof = parts.commits.length > 0 && !ended ? '; no kept claim shows that the run that made it ended at this tip and that no other worktree holds it' : '';
     return { ok: 'false', reason: `${branch}${where} holds work no remote has: ${unsaved}${proof}; this lap leaves the item` };
   }
   if (Bun.spawnSync(['git', '-C', cwd, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).exitCode !== 0) {
@@ -205,7 +218,7 @@ function checkout(): void {
   }
   const items = [...new Set([trimmed(process.env.INPUTS_TARGET), url].filter(item => item !== ''))];
   const bodies = items.flatMap(item => comments(workItem(item)).map(comment => (typeof comment.body === 'string' ? comment.body : '')));
-  emit({ ...takeBranch(pr.head, process.cwd(), receiptIn(bodies, run => runEnded(run))), branch: pr.head });
+  emit({ ...takeBranch(pr.head, process.cwd(), receiptIn(bodies, run => hostRun(run))), branch: pr.head });
 }
 
 if (import.meta.main) {

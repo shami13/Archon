@@ -36,8 +36,12 @@ export function gateCause(dir: string): string {
   const age = (path: string): number => (existsSync(path) ? statSync(path).mtimeMs : -1);
   try {
     if (age(failed) >= 0 && age(failed) >= age(latest)) {
+      // Never the raw error: git's stderr can carry a credential from origin's URL, and this goes to GitHub.
       const { error } = JSON.parse(readFileSync(failed, 'utf8')) as { error?: unknown };
-      return `the pre-push review failed: ${String(error)}`;
+      const limited = /usage limit|rate limit|quota/i.test(String(error));
+      return limited
+        ? 'the pre-push review failed: Codex reported a usage limit (details in the run\'s pre-review/failed.json)'
+        : 'the pre-push review failed before a verdict (details in the run\'s pre-review/failed.json)';
     }
     if (age(latest) >= 0) {
       const review = JSON.parse(readFileSync(latest, 'utf8')) as { head?: string; findings?: { priority?: string; title?: string }[] };

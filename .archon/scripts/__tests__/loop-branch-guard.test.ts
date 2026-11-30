@@ -249,7 +249,15 @@ describe('gateCause', () => {
   it('names a failed review, such as Codex over its limit', () => {
     const dir = records();
     writeFileSync(join(dir, 'failed.json'), JSON.stringify({ error: 'codex exited 1: usage limit reached' }));
-    expect(gateCause(dir)).toBe('the pre-push review failed: codex exited 1: usage limit reached');
+    expect(gateCause(dir)).toBe("the pre-push review failed: Codex reported a usage limit (details in the run's pre-review/failed.json)");
+  });
+
+  it('never copies the raw error, which can carry a credential, into the claim', () => {
+    const dir = records();
+    const leak = "fatal: could not read Password for 'https://ghp_secret123@github.com': terminal prompts disabled";
+    writeFileSync(join(dir, 'failed.json'), JSON.stringify({ error: leak }));
+    expect(gateCause(dir)).toBe("the pre-push review failed before a verdict (details in the run's pre-review/failed.json)");
+    expect(keptClaim(`${CLAIM_PREFIX}run-1`, 'feat has 1 commit(s)', gateCause(dir))).not.toContain('ghp_secret123');
   });
 
   it("names the last review's blocking findings", () => {

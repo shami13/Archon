@@ -39,7 +39,9 @@ or until it is more than $INPUTS.claim_hours hours old.
   changes (`git worktree list --porcelain`, then `git -C <worktree> status --porcelain`), or whose
   local branch conflicts with origin's copy. Check that only when the local branch exists
   (`git rev-parse --verify --quiet refs/heads/<branch>`) and has commits origin lacks: run
-  `git fetch origin <branch>`, then `git merge-tree --write-tree <branch> origin/<branch>`. Exit 1
+  `git fetch origin +refs/heads/<branch>:refs/remotes/origin/<branch>` and go on only when it
+  succeeds (a failed fetch is an error, not a conflict), then
+  `git merge-tree --write-tree <branch> origin/<branch>`. Exit 1
   means a conflict. Any other non-zero exit is an error, not a conflict: say it in `reason` and
   park nothing for it. A missing local branch is ordinary checkout work. The loop cannot adopt
   conflicting or uncommitted work safely. Label the pull request `needs-owner` and

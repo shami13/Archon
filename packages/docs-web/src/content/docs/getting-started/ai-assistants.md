@@ -265,7 +265,12 @@ assistants:
     webSearchMode: live           # 'disabled' | 'cached' | 'live'
     additionalDirectories:
       - /absolute/path/to/other/repo
+    # Optional: plugins and skills every workflow node loads, on top of its own.
+    # workflowPlugins: [ponytail@ponytail]
+    # workflowSkills: [graphify]
 ```
+
+`workflowPlugins` add to every workflow node's own `plugins:` list, and each skill in `workflowSkills` goes into the node's turn whole, as an explicit `$skill-name` would; neither changes direct chat. They suit the global `~/.archon/config.yaml` of one host: a named plugin that is not installed there, or a skill Codex does not list for the node's working directory, fails the node before any model request.
 
 ### Set as Default (Optional)
 

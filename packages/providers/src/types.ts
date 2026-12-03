@@ -73,6 +73,12 @@ export interface CodexProviderDefaults {
   additionalDirectories?: string[];
   /** Path to the Codex CLI binary. Overrides auto-detection in compiled Archon builds. */
   codexBinaryPath?: string;
+  /** Plugin ids (`name@marketplace`) every workflow node loads on top of the ones it
+   *  names. A host-level choice: a named plugin that is not installed fails the node. */
+  workflowPlugins?: string[];
+  /** Skill names whose bodies every workflow node's turn carries. A name Codex does not
+   *  list for the node's cwd fails the node. */
+  workflowSkills?: string[];
 }
 
 /**

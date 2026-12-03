@@ -236,10 +236,11 @@ const PROMPT = 'Use $alpha:alpha-skill and $beta:beta-skill.';
 async function runNode(
   nodeConfig: SendQueryOptions['nodeConfig'],
   resumeSessionId?: string,
-  forkSession?: boolean
+  forkSession?: boolean,
+  assistantConfig?: SendQueryOptions['assistantConfig']
 ): Promise<MessageChunk[]> {
   return await runRequest(
-    { nodeConfig: { nodeId: 'scoped', ...nodeConfig }, forkSession },
+    { nodeConfig: { nodeId: 'scoped', ...nodeConfig }, forkSession, assistantConfig },
     resumeSessionId
   );
 }
@@ -456,6 +457,46 @@ describe('Codex capability scope on the real binary', () => {
       const result = resultOf(await runNode({ plugins: ['ghost@fixture'] }));
       expect(result.failure?.class).toBe('misconfigured');
       expect(result.failure?.evidence).toContain('ghost@fixture');
+      expect(modelRequests).toEqual([]);
+    },
+    testTimeout(20_000)
+  );
+  test(
+    'the host’s workflowPlugins join a node that names none',
+    async () => {
+      await runNode({}, undefined, undefined, { workflowPlugins: ['alpha@fixture'] });
+      expect(await seen()).toEqual(ALPHA_ONLY);
+    },
+    testTimeout(20_000)
+  );
+
+  test(
+    'the host’s workflowSkills put each named skill’s body in the turn, and nothing of the others',
+    async () => {
+      await runNode({}, undefined, undefined, { workflowSkills: ['ambient-fixture'] });
+      expect(modelRequests[0]).toContain('AMBIENT-BODY-MARKER');
+      expect(await seen()).toEqual({ tools: [], skills: [], hooks: ['user'], guidance: true });
+    },
+    testTimeout(20_000)
+  );
+
+  test(
+    'the host’s workflowSkills do not reach direct chat',
+    async () => {
+      await runRequest({ assistantConfig: { workflowSkills: ['ambient-fixture'] } });
+      expect(modelRequests[0]).not.toContain('AMBIENT-BODY-MARKER');
+    },
+    testTimeout(20_000)
+  );
+
+  test(
+    'a workflowSkills name Codex does not have fails misconfigured before any model request',
+    async () => {
+      const result = resultOf(
+        await runNode({}, undefined, undefined, { workflowSkills: ['ghost-skill'] })
+      );
+      expect(result.failure?.class).toBe('misconfigured');
+      expect(result.failure?.evidence).toContain('ghost-skill');
       expect(modelRequests).toEqual([]);
     },
     testTimeout(20_000)

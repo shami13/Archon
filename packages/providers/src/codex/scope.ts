@@ -43,6 +43,8 @@ export interface CodexInventory {
   codexHome: string;
   /** MCP server names the user's and the project's config.toml define. */
   configuredServers: string[];
+  /** The effective `developer_instructions` of those configs, if any. */
+  developerInstructions?: string;
   /** Installed plugin ids. Read only when the node names plugins; empty otherwise. */
   installedPlugins: string[];
   /** MCP server names of each named plugin, by id. */
@@ -54,7 +56,10 @@ export interface CodexInventory {
 // renamed or retyped field fails the build when the protocol is regenerated. Codex types its
 // config as an open map, so `mcp_servers` has no generated shape to bind to.
 const configReadSchema = z.object({
-  config: z.object({ mcp_servers: z.record(z.string(), z.unknown()).nullish() }),
+  config: z.object({
+    mcp_servers: z.record(z.string(), z.unknown()).nullish(),
+    developer_instructions: z.string().nullish(),
+  }),
 });
 const pluginInstalledSchema: z.ZodType<{
   marketplaces: (Pick<PluginMarketplaceEntry, 'name' | 'path'> & {
@@ -171,6 +176,7 @@ export async function readCodexInventory(
   const inventory: CodexInventory = {
     codexHome,
     configuredServers: Object.keys(config.config.mcp_servers ?? {}),
+    developerInstructions: config.config.developer_instructions ?? undefined,
     installedPlugins: [],
     namedPluginServers: {},
   };
@@ -335,10 +341,14 @@ export async function readWorkflowSkills(
     { cwds: [cwd] },
     skillsListSchema
   );
-  const listed = new Map<string, WorkflowSkill>();
+  // One name can list several skills (a user's and a repository's): offer each, as Codex does.
+  const listed = new Map<string, Map<string, WorkflowSkill>>();
   for (const entry of data) {
     for (const { name, description, path, enabled } of entry.skills) {
-      if (enabled && path) listed.set(name, { name, description, path });
+      if (!enabled || !path) continue;
+      const byPath = listed.get(name) ?? new Map<string, WorkflowSkill>();
+      byPath.set(path, { name, description, path });
+      listed.set(name, byPath);
     }
   }
   const missing = names.filter(name => !listed.has(name));
@@ -349,14 +359,26 @@ export async function readWorkflowSkills(
         "Name skills as Codex lists them (a plugin's skill as `plugin:skill`)."
     );
   }
-  return names.flatMap(name => listed.get(name) ?? []);
+  return names.flatMap(name => [...(listed.get(name)?.values() ?? [])]);
 }
 
 /**
- * The offer of `skills` to the model, as Codex's own catalog makes it: what each is for and
- * where its file is, for the model to read when a task matches.
+ * A workflow thread's developer instructions when it is offered skills: the user's own
+ * `developer_instructions` (setting the field replaces them), then the offer of `skills` as
+ * Codex's own catalog makes it: what each is for and where its file is, for the model to read
+ * when a task matches. A resumed or forked thread keeps the developer message its first turn
+ * had in its history; Codex does not add a new one on resume.
  */
-export function skillCatalog(skills: readonly WorkflowSkill[]): string {
+export function nodeInstructions(
+  native: string | undefined,
+  skills: readonly WorkflowSkill[]
+): string {
+  const parts = native?.trim() ? [native] : [];
+  if (skills.length > 0) parts.push(skillCatalog(skills));
+  return parts.join('\n\n');
+}
+
+function skillCatalog(skills: readonly WorkflowSkill[]): string {
   return [
     '## Skills',
     'These skills are installed for this session. A skill is a SKILL.md file of instructions. ' +

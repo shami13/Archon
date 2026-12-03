@@ -1244,6 +1244,22 @@ describe('CodexProvider', () => {
       expect(server.processes.at(-1)?.methods).not.toContain('skills/list');
     });
 
+    test("workflow skills follow the user's own developer instructions; every name match is offered", async () => {
+      const skill = { name: 'fixture', description: 'Fixture skill.', enabled: true };
+      const { provider, server } = providerWith({
+        developerInstructions: 'OPERATOR-GUIDANCE',
+        skills: [
+          { ...skill, path: '/home/user/.codex/skills/fixture/SKILL.md' },
+          { ...skill, path: '/workspace/.codex/skills/fixture/SKILL.md' },
+        ],
+      });
+      await run(provider, { assistantConfig: { workflowSkills: ['fixture'] }, ...node });
+      const instructions = paramsOf(server, 'thread/start')?.developerInstructions as string;
+      expect(instructions.startsWith('OPERATOR-GUIDANCE\n\n## Skills\n')).toBe(true);
+      expect(instructions).toContain('(file: /home/user/.codex/skills/fixture/SKILL.md)');
+      expect(instructions).toContain('(file: /workspace/.codex/skills/fixture/SKILL.md)');
+    });
+
     test('a workflow skill Codex does not list, or lists disabled, fails misconfigured before any thread', async () => {
       const { provider, server } = providerWith({
         skills: [{ name: 'off', description: 'd', path: '/off/SKILL.md', enabled: false }],

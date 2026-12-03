@@ -218,11 +218,18 @@ beforeEach(async () => {
   await rm(hookLog, { force: true });
 });
 
-/** Runs `body` with `lines` appended to the fixture's config.toml, then restores it. */
-async function withUserConfig<T>(lines: string, body: () => Promise<T>): Promise<T> {
+/**
+ * Runs `body` with `lines` added to the fixture's config.toml, then restores it. `top` puts
+ * them before the first table, where a root key must go.
+ */
+async function withUserConfig<T>(
+  lines: string,
+  ...args: [body: () => Promise<T>] | [options: { top: boolean }, body: () => Promise<T>]
+): Promise<T> {
+  const [options, body] = args.length === 1 ? [{ top: false }, args[0]] : args;
   const configPath = join(home, 'config.toml');
   const original = await readFile(configPath, 'utf8');
-  await writeFile(configPath, `${original}\n${lines}\n`);
+  await writeFile(configPath, options.top ? `${lines}\n${original}` : `${original}\n${lines}\n`);
   try {
     return await body();
   } finally {
@@ -388,6 +395,21 @@ describe('Codex capability scope on the real binary', () => {
       expect(await seen()).toEqual(ALPHA_ONLY);
       expect(modelRequests[0]).toContain('- ambient-fixture: AMBIENT-CATALOGUE-MARKER (file: ');
       expect(modelRequests[0]).not.toContain('AMBIENT-BODY-MARKER');
+    },
+    testTimeout(20_000)
+  );
+
+  test(
+    "a host skill catalog follows the user's own developer instructions",
+    async () => {
+      await withUserConfig('developer_instructions = "OPERATOR-MARKER"', { top: true }, () =>
+        runRequest({
+          assistantConfig: { workflowSkills: ['ambient-fixture'] },
+          nodeConfig: { nodeId: 'scoped' },
+        })
+      );
+      expect(modelRequests[0]).toContain('OPERATOR-MARKER');
+      expect(modelRequests[0]).toContain('- ambient-fixture: AMBIENT-CATALOGUE-MARKER (file: ');
     },
     testTimeout(20_000)
   );

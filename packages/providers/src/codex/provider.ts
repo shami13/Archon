@@ -54,8 +54,9 @@ import {
   applyNodeScope,
   checkThreadMcpScope,
   readCodexInventory,
+  nodeInstructions,
   readWorkflowSkills,
-  skillCatalog,
+  type CodexInventory,
 } from './scope';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
 import type { ThreadItem } from './protocol/v2/ThreadItem';
@@ -576,8 +577,9 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
 
   let { threadParams } = request;
   let declared: string[] | undefined;
+  let inventory: CodexInventory | undefined;
   if (nodePlugins) {
-    const inventory = await readCodexInventory(connection, {
+    inventory = await readCodexInventory(connection, {
       cwd: request.cwd,
       plugins: nodePlugins,
       codexHome: codexHomeOf(initialized),
@@ -586,12 +588,15 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
     threadParams = { ...threadParams, config: scope.config };
     declared = scope.declared;
   }
-  if (request.nodeSkills.length > 0) {
+  if (inventory && request.nodeSkills.length > 0) {
     const skills = await readWorkflowSkills(connection, {
       cwd: request.cwd,
       names: request.nodeSkills,
     });
-    threadParams = { ...threadParams, developerInstructions: skillCatalog(skills) };
+    threadParams = {
+      ...threadParams,
+      developerInstructions: nodeInstructions(inventory.developerInstructions, skills),
+    };
   }
   // A resumed or forked thread needs the same config: Codex does not store it with the
   // thread, and a fork without it loads the user's MCP servers and plugins again.

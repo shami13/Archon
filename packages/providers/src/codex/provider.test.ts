@@ -1205,7 +1205,7 @@ describe('CodexProvider', () => {
       ).not.toHaveProperty('plugins');
     });
 
-    test("the host's workflowSkills are offered in every node thread's developer instructions", async () => {
+    test("the host's workflowSkills are offered at the head of every node turn, fresh, resumed or forked", async () => {
       const graphify = {
         name: 'graphify',
         description: 'Query the code graph.',
@@ -1228,36 +1228,37 @@ describe('CodexProvider', () => {
         expect(process?.requests.find(r => r.method === 'skills/list')?.params).toEqual({
           cwds: ['/workspace'],
         });
-        const instructions = process?.requests.find(r => r.method === threadMethod)?.params
-          .developerInstructions as string;
-        expect(instructions).toContain(
+        const input = process?.requests.find(r => r.method === 'turn/start')?.params.input as {
+          text: string;
+        }[];
+        expect(input).toHaveLength(2);
+        expect(input[0].text).toContain(
           '- graphify: Query the code graph. (file: /home/user/.codex/skills/graphify/SKILL.md)'
         );
-        expect(instructions).not.toContain('other');
-        // The scoped thread still hides Codex's own catalog.
-        expect(paramsOf(server, threadMethod)?.config).toMatchObject({
-          skills: { include_instructions: false },
-        });
+        expect(input[0].text).not.toContain('other');
+        expect(input[1].text).toBe('test prompt');
+        // The user's own developer instructions stay as they are, and Codex's catalog stays hidden.
+        const thread = process?.requests.find(r => r.method === threadMethod)?.params;
+        expect(thread).not.toHaveProperty('developerInstructions');
+        expect(thread?.config).toMatchObject({ skills: { include_instructions: false } });
       }
 
       await run(provider, { assistantConfig: { workflowSkills: ['graphify'] } });
       expect(server.processes.at(-1)?.methods).not.toContain('skills/list');
     });
 
-    test("workflow skills follow the user's own developer instructions; every name match is offered", async () => {
+    test('every skill Codex lists under a requested name is offered', async () => {
       const skill = { name: 'fixture', description: 'Fixture skill.', enabled: true };
       const { provider, server } = providerWith({
-        developerInstructions: 'OPERATOR-GUIDANCE',
         skills: [
           { ...skill, path: '/home/user/.codex/skills/fixture/SKILL.md' },
           { ...skill, path: '/workspace/.codex/skills/fixture/SKILL.md' },
         ],
       });
       await run(provider, { assistantConfig: { workflowSkills: ['fixture'] }, ...node });
-      const instructions = paramsOf(server, 'thread/start')?.developerInstructions as string;
-      expect(instructions.startsWith('OPERATOR-GUIDANCE\n\n## Skills\n')).toBe(true);
-      expect(instructions).toContain('(file: /home/user/.codex/skills/fixture/SKILL.md)');
-      expect(instructions).toContain('(file: /workspace/.codex/skills/fixture/SKILL.md)');
+      const [catalog] = paramsOf(server, 'turn/start')?.input as { text: string }[];
+      expect(catalog.text).toContain('(file: /home/user/.codex/skills/fixture/SKILL.md)');
+      expect(catalog.text).toContain('(file: /workspace/.codex/skills/fixture/SKILL.md)');
     });
 
     test('a workflow skill Codex does not list, or lists disabled, fails misconfigured before any thread', async () => {

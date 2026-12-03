@@ -76,8 +76,6 @@ export interface FakeTurnScript {
   installedPlugins?: Record<string, string[]>;
   /** `mcpServerStatus/list` pages for the thread, in order (default: one empty page). */
   mcpStatusPages?: ServerStatus[][];
-  /** The `developer_instructions` `config/read` reports (default none). */
-  developerInstructions?: string;
   /** Skills `skills/list` reports for the cwd (default none). */
   skills?: { name: string; description: string; path: string | null; enabled: boolean }[];
 }
@@ -280,10 +278,7 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
             send({ id, result: { type: 'apiKey' } satisfies LoginAccountResponse });
             break;
           case 'config/read':
-            send({
-              id,
-              result: configReadResponse(turn.configuredServers ?? [], turn.developerInstructions),
-            });
+            send({ id, result: configReadResponse(turn.configuredServers ?? []) });
             break;
           case 'plugin/installed':
             send({ id, result: pluginInstalledResponse(turn.installedPlugins ?? {}) });
@@ -407,7 +402,7 @@ function threadForkResponse(id: string, source: string): ThreadForkResponse {
   return { ...response, thread: { ...response.thread, forkedFromId: source } };
 }
 
-function configReadResponse(servers: string[], developerInstructions?: string): ConfigReadResponse {
+function configReadResponse(servers: string[]): ConfigReadResponse {
   return {
     config: {
       model: null,
@@ -425,7 +420,7 @@ function configReadResponse(servers: string[], developerInstructions?: string): 
       web_search: null,
       tools: null,
       instructions: null,
-      developer_instructions: developerInstructions ?? null,
+      developer_instructions: null,
       compact_prompt: null,
       model_reasoning_effort: null,
       model_reasoning_summary: null,

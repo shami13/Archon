@@ -54,9 +54,8 @@ import {
   applyNodeScope,
   checkThreadMcpScope,
   readCodexInventory,
-  nodeInstructions,
   readWorkflowSkills,
-  type CodexInventory,
+  skillCatalog,
 } from './scope';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
 import type { ThreadItem } from './protocol/v2/ThreadItem';
@@ -538,17 +537,14 @@ interface TurnRequest {
    * concurrent runs that continue one thread never write into it together.
    */
   forkSession: boolean;
-  threadParams: Pick<
-    ParamsOf<'thread/start'>,
-    'sandbox' | 'approvalPolicy' | 'model' | 'config' | 'developerInstructions'
-  >;
+  threadParams: Pick<ParamsOf<'thread/start'>, 'sandbox' | 'approvalPolicy' | 'model' | 'config'>;
   turnParams: Omit<ParamsOf<'turn/start'>, 'threadId'>;
   /**
    * Declared workflow plugins, or an empty list for titles. Undefined for direct chat,
    * which keeps the user's setup. Scoped threads also restrict MCP servers (`./scope`).
    */
   nodePlugins: readonly string[] | undefined;
-  /** The host's `workflowSkills` for a workflow node, offered in its developer instructions. */
+  /** The host's `workflowSkills` for a workflow node, offered at the head of every turn. */
   nodeSkills: readonly string[];
   hasOutputFormat: boolean;
   model: string | undefined;
@@ -577,9 +573,8 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
 
   let { threadParams } = request;
   let declared: string[] | undefined;
-  let inventory: CodexInventory | undefined;
   if (nodePlugins) {
-    inventory = await readCodexInventory(connection, {
+    const inventory = await readCodexInventory(connection, {
       cwd: request.cwd,
       plugins: nodePlugins,
       codexHome: codexHomeOf(initialized),
@@ -588,15 +583,17 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
     threadParams = { ...threadParams, config: scope.config };
     declared = scope.declared;
   }
-  if (inventory && request.nodeSkills.length > 0) {
+  // The catalog rides in every turn, as a node's systemPrompt does: a resumed or forked thread
+  // keeps its first developer message and takes no new one, so a thread could not learn of a
+  // skill offered after it started.
+  let { turnParams } = request;
+  if (request.nodeSkills.length > 0) {
     const skills = await readWorkflowSkills(connection, {
       cwd: request.cwd,
       names: request.nodeSkills,
     });
-    threadParams = {
-      ...threadParams,
-      developerInstructions: nodeInstructions(inventory.developerInstructions, skills),
-    };
+    const catalog = { type: 'text' as const, text: skillCatalog(skills), text_elements: [] };
+    turnParams = { ...turnParams, input: [catalog, ...turnParams.input] };
   }
   // A resumed or forked thread needs the same config: Codex does not store it with the
   // thread, and a fork without it loads the user's MCP servers and plugins again.
@@ -621,10 +618,7 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
     'codex.thread_ready'
   );
 
-  const turnResponse = await connection.request('turn/start', {
-    threadId,
-    ...request.turnParams,
-  });
+  const turnResponse = await connection.request('turn/start', { threadId, ...turnParams });
   const turnId = idAt(turnResponse, 'turn');
   if (!turnId) throw new Error('Codex app-server returned a turn without an id');
   request.onTurn(turnId);

@@ -400,18 +400,34 @@ describe('Codex capability scope on the real binary', () => {
   );
 
   test(
-    "a host skill catalog follows the user's own developer instructions",
+    "a host skill catalog keeps the user's developer instructions and reaches a resumed or forked thread",
     async () => {
-      await withUserConfig('developer_instructions = "OPERATOR-MARKER"', { top: true }, () =>
-        runRequest({
-          assistantConfig: { workflowSkills: ['ambient-fixture'] },
-          nodeConfig: { nodeId: 'scoped' },
-        })
+      await withUserConfig(
+        'developer_instructions = "OPERATOR-MARKER"',
+        { top: true },
+        async () => {
+          // The thread starts before the host offers any skill.
+          const sessionId = resultOf(await runNode({})).sessionId;
+          expect(modelRequests[0]).not.toContain('AMBIENT-CATALOGUE-MARKER');
+          for (const forkSession of [false, true]) {
+            modelRequests = [];
+            await runRequest(
+              {
+                assistantConfig: { workflowSkills: ['ambient-fixture'] },
+                nodeConfig: { nodeId: 'scoped' },
+                forkSession,
+              },
+              sessionId
+            );
+            const latest = modelRequests.at(-1) ?? '';
+            expect(latest).toContain('OPERATOR-MARKER');
+            expect(latest).toContain('- ambient-fixture: AMBIENT-CATALOGUE-MARKER (file: ');
+            expect(latest).not.toContain('AMBIENT-BODY-MARKER');
+          }
+        }
       );
-      expect(modelRequests[0]).toContain('OPERATOR-MARKER');
-      expect(modelRequests[0]).toContain('- ambient-fixture: AMBIENT-CATALOGUE-MARKER (file: ');
     },
-    testTimeout(20_000)
+    testTimeout(40_000)
   );
 
   test(

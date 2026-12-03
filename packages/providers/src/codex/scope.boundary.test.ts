@@ -376,6 +376,23 @@ describe('Codex capability scope on the real binary', () => {
   );
 
   test(
+    "the host's workflowPlugins act as named; its workflowSkills are offered, not injected",
+    async () => {
+      await runRequest({
+        assistantConfig: {
+          workflowPlugins: ['alpha@fixture'],
+          workflowSkills: ['ambient-fixture'],
+        },
+        nodeConfig: { nodeId: 'scoped' },
+      });
+      expect(await seen()).toEqual(ALPHA_ONLY);
+      expect(modelRequests[0]).toContain('- ambient-fixture: AMBIENT-CATALOGUE-MARKER (file: ');
+      expect(modelRequests[0]).not.toContain('AMBIENT-BODY-MARKER');
+    },
+    testTimeout(20_000)
+  );
+
+  test(
     'a resumed thread keeps a named plugin’s scope',
     async () => {
       const sessionId = resultOf(await runNode({ plugins: ['alpha@fixture'] })).sessionId;

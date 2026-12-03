@@ -265,7 +265,12 @@ assistants:
     webSearchMode: live           # 'disabled' | 'cached' | 'live'
     additionalDirectories:
       - /absolute/path/to/other/repo
+    # Optional: plugins and skills every workflow node gets, on top of its own.
+    # workflowPlugins: [ponytail@ponytail]
+    # workflowSkills: [graphify]
 ```
+
+`workflowPlugins` join every workflow node's own `plugins:`: a named plugin that is not installed fails the node before its thread starts. A workflow node's thread hides Codex's own skill catalog, so `workflowSkills` are offered in the thread's developer instructions instead: each skill's description and the path of its `SKILL.md`, which the model reads when a task matches. Name them as `skills/list` reports them (a plugin's skill as `plugin:skill`); a name Codex does not list, or lists disabled, fails the node. Neither changes direct chat. Both suit the global `~/.archon/config.yaml` of one host.
 
 ### Set as Default (Optional)
 

@@ -31,6 +31,7 @@ import type { McpServerStatus } from './protocol/v2/McpServerStatus';
 import type { PluginDetail } from './protocol/v2/PluginDetail';
 import type { PluginMarketplaceEntry } from './protocol/v2/PluginMarketplaceEntry';
 import type { PluginSummary } from './protocol/v2/PluginSummary';
+import type { SkillSummary } from './protocol/v2/SkillSummary';
 
 /** A thread's `config` overrides, as `thread/start` and `thread/resume` take them. */
 type ThreadConfig = NonNullable<ParamsOf<'thread/start'>['config']>;
@@ -72,6 +73,23 @@ type Marketplace = z.infer<typeof pluginInstalledSchema>['marketplaces'][number]
 const pluginReadSchema: z.ZodType<{ plugin: Pick<PluginDetail, 'mcpServers'> }> = z.object({
   plugin: z.object({ mcpServers: z.array(z.string()) }),
 });
+// Codex generates no `skills/list` response type; each listed skill binds to `SkillSummary`.
+const skillsListSchema: z.ZodType<{
+  data: { skills: Pick<SkillSummary, 'name' | 'description' | 'path' | 'enabled'>[] }[];
+}> = z.object({
+  data: z.array(
+    z.object({
+      skills: z.array(
+        z.object({
+          name: z.string(),
+          description: z.string(),
+          path: z.string().nullable(),
+          enabled: z.boolean(),
+        })
+      ),
+    })
+  ),
+});
 
 /** Every status Codex reports; the record makes a regenerated union fail the build until listed. */
 const CONNECTION_STATUSES: Record<McpServerConnectionStatus, true> = {
@@ -108,7 +126,12 @@ const mcpStatusSchema: z.ZodType<McpStatusPage> = z.object({
  * that ends mid-request is rethrown as it is, for the provider to classify.
  */
 async function requestScoped<
-  M extends 'config/read' | 'plugin/installed' | 'plugin/read' | 'mcpServerStatus/list',
+  M extends
+    | 'config/read'
+    | 'plugin/installed'
+    | 'plugin/read'
+    | 'mcpServerStatus/list'
+    | 'skills/list',
   T,
 >(
   connection: AppServerConnection,
@@ -116,7 +139,7 @@ async function requestScoped<
   params: ParamsOf<M>,
   schema: z.ZodType<T>
 ): Promise<T> {
-  const context = "Cannot scope the node's Codex plugins and MCP servers";
+  const context = "Cannot scope the node's Codex plugins, skills and MCP servers";
   let response: unknown;
   try {
     response = await connection.request(method, params);
@@ -286,4 +309,58 @@ export async function checkThreadMcpScope(
         'Declare each one the node needs in its mcp: file; Archon could not turn the others off for this Codex version.'
     );
   }
+}
+
+/** An installed skill a workflow node is offered: its name, what it is for, and its file. */
+export interface WorkflowSkill {
+  name: string;
+  description: string;
+  path: string;
+}
+
+/**
+ * The host's `workflowSkills`, as Codex lists them for `cwd`. A scoped thread hides Codex's
+ * own skill catalog, so {@link skillCatalog} offers these in the thread's developer
+ * instructions instead. A name Codex does not list, or lists disabled or without a file,
+ * fails `misconfigured`: Codex would not say so, and the node would run without it.
+ */
+export async function readWorkflowSkills(
+  connection: AppServerConnection,
+  input: { cwd: string; names: readonly string[] }
+): Promise<WorkflowSkill[]> {
+  const { cwd, names } = input;
+  const { data } = await requestScoped(
+    connection,
+    'skills/list',
+    { cwds: [cwd] },
+    skillsListSchema
+  );
+  const listed = new Map<string, WorkflowSkill>();
+  for (const entry of data) {
+    for (const { name, description, path, enabled } of entry.skills) {
+      if (enabled && path) listed.set(name, { name, description, path });
+    }
+  }
+  const missing = names.filter(name => !listed.has(name));
+  if (missing.length > 0) {
+    throw new ClassifiedProviderError(
+      'misconfigured',
+      `Codex skill${missing.length === 1 ? '' : 's'} not installed or disabled for ${cwd}: ${missing.join(', ')}. ` +
+        "Name skills as Codex lists them (a plugin's skill as `plugin:skill`)."
+    );
+  }
+  return names.flatMap(name => listed.get(name) ?? []);
+}
+
+/**
+ * The offer of `skills` to the model, as Codex's own catalog makes it: what each is for and
+ * where its file is, for the model to read when a task matches.
+ */
+export function skillCatalog(skills: readonly WorkflowSkill[]): string {
+  return [
+    '## Skills',
+    'These skills are installed for this session. A skill is a SKILL.md file of instructions. ' +
+      "When the task matches a skill's description, read its file in full first, then follow it.",
+    ...skills.map(skill => `- ${skill.name}: ${skill.description} (file: ${skill.path})`),
+  ].join('\n');
 }

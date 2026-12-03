@@ -1181,6 +1181,85 @@ describe('CodexProvider', () => {
       expect(server.processes[0].methods).toContain('turn/start');
     });
 
+    test("the host's workflowPlugins join a node's own; direct chat keeps the user's setup", async () => {
+      const { provider, server } = providerWith({
+        installedPlugins: { 'alpha@fixture': [], 'ponytail@fixture': [] },
+      });
+      const assistantConfig = { workflowPlugins: ['ponytail@fixture'] };
+      await run(provider, {
+        assistantConfig,
+        nodeConfig: { nodeId: 'implement', plugins: ['alpha@fixture'] },
+      });
+      expect(paramsOf(server, 'thread/start')?.config).toMatchObject({
+        plugins: {
+          'alpha@fixture': { enabled: true },
+          'ponytail@fixture': { enabled: true },
+        },
+      });
+
+      await run(provider, { assistantConfig });
+      const chat = server.processes.at(-1);
+      expect(chat?.methods).not.toContain('plugin/installed');
+      expect(
+        chat?.requests.find(r => r.method === 'thread/start')?.params.config
+      ).not.toHaveProperty('plugins');
+    });
+
+    test("the host's workflowSkills are offered in every node thread's developer instructions", async () => {
+      const graphify = {
+        name: 'graphify',
+        description: 'Query the code graph.',
+        path: '/home/user/.codex/skills/graphify/SKILL.md',
+        enabled: true,
+      };
+      const { provider, server } = providerWith({
+        skills: [graphify, { ...graphify, name: 'other', path: '/other/SKILL.md' }],
+      });
+      const options = { assistantConfig: { workflowSkills: ['graphify'] }, ...node };
+      for (const [resumeId, forkSession, threadMethod] of [
+        [undefined, false, 'thread/start'],
+        ['existing-thread', false, 'thread/resume'],
+        ['existing-thread', true, 'thread/fork'],
+      ] as const) {
+        expect(
+          resultOf(await run(provider, { ...options, forkSession }, resumeId)).failure
+        ).toBeUndefined();
+        const process = server.processes.at(-1);
+        expect(process?.requests.find(r => r.method === 'skills/list')?.params).toEqual({
+          cwds: ['/workspace'],
+        });
+        const instructions = process?.requests.find(r => r.method === threadMethod)?.params
+          .developerInstructions as string;
+        expect(instructions).toContain(
+          '- graphify: Query the code graph. (file: /home/user/.codex/skills/graphify/SKILL.md)'
+        );
+        expect(instructions).not.toContain('other');
+        // The scoped thread still hides Codex's own catalog.
+        expect(paramsOf(server, threadMethod)?.config).toMatchObject({
+          skills: { include_instructions: false },
+        });
+      }
+
+      await run(provider, { assistantConfig: { workflowSkills: ['graphify'] } });
+      expect(server.processes.at(-1)?.methods).not.toContain('skills/list');
+    });
+
+    test('a workflow skill Codex does not list, or lists disabled, fails misconfigured before any thread', async () => {
+      const { provider, server } = providerWith({
+        skills: [{ name: 'off', description: 'd', path: '/off/SKILL.md', enabled: false }],
+      });
+      const result = resultOf(
+        await run(provider, { assistantConfig: { workflowSkills: ['ghost', 'off'] }, ...node })
+      );
+      expect(result.failure).toEqual({
+        class: 'misconfigured',
+        evidence:
+          'Codex skills not installed or disabled for /workspace: ghost, off. ' +
+          "Name skills as Codex lists them (a plugin's skill as `plugin:skill`).",
+      });
+      expect(server.processes[0].methods).not.toContain('thread/start');
+    });
+
     test('a named plugin that is not installed fails misconfigured before any thread', async () => {
       const { provider, server } = providerWith({ installedPlugins: { 'alpha@fixture': [] } });
       const result = resultOf(

@@ -76,6 +76,8 @@ export interface FakeTurnScript {
   installedPlugins?: Record<string, string[]>;
   /** `mcpServerStatus/list` pages for the thread, in order (default: one empty page). */
   mcpStatusPages?: ServerStatus[][];
+  /** Skills `skills/list` reports for the cwd (default none). */
+  skills?: { name: string; description: string; path: string | null; enabled: boolean }[];
 }
 
 /** The `mcpServerStatus/list` fields a test sets; the rest are filled in. */
@@ -285,6 +287,18 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
             const { pluginName } = message.params as { pluginName: string };
             const servers = turn.installedPlugins?.[`${pluginName}@fixture`] ?? [];
             send({ id, result: pluginReadResponse(pluginName, servers) });
+            break;
+          }
+          case 'skills/list': {
+            const { cwds } = message.params as { cwds?: string[] };
+            const skills = (turn.skills ?? []).map(skill => ({
+              ...skill,
+              shortDescription: null,
+              interface: null,
+              scope: 'user',
+              pluginId: null,
+            }));
+            send({ id, result: { data: [{ cwd: cwds?.[0] ?? '', skills, errors: [] }] } });
             break;
           }
           case 'mcpServerStatus/list': {

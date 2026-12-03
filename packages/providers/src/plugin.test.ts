@@ -46,11 +46,15 @@ const providers = [
       webSearchMode: 'live',
       additionalDirectories: ['/repo'],
       codexBinaryPath: '/binary',
+      workflowPlugins: ['ponytail@ponytail'],
+      workflowSkills: ['graphify'],
     },
     invalid: [
       { webSearchMode: 'bad' },
       { modelReasoningEffort: 'bad' },
       { additionalDirectories: [1] },
+      { workflowPlugins: ['   '] },
+      { workflowSkills: [''] },
     ],
   },
   {

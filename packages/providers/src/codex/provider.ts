@@ -50,7 +50,13 @@ import {
   type Spawner,
 } from './app-server';
 import { classifyTurnError, describeErrorInfo } from './turn-error';
-import { applyNodeScope, checkThreadMcpScope, readCodexInventory } from './scope';
+import {
+  applyNodeScope,
+  checkThreadMcpScope,
+  readCodexInventory,
+  readWorkflowSkills,
+  skillCatalog,
+} from './scope';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
 import type { ThreadItem } from './protocol/v2/ThreadItem';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot';
@@ -212,6 +218,11 @@ function buildCodexMcpServers(servers: Record<string, unknown>): CodexConfig | u
     if (Object.keys(converted).length > 0) mcpServers[serverName] = converted;
   }
   return Object.keys(mcpServers).length > 0 ? mcpServers : undefined;
+}
+
+/** A node's own names, then the host's, each once. */
+function union(own: readonly string[] | undefined, extra: readonly string[] | undefined): string[] {
+  return [...new Set([...(own ?? []), ...(extra ?? [])])];
 }
 
 function isWorkflowNode(requestOptions?: SendQueryOptions): boolean {
@@ -526,13 +537,18 @@ interface TurnRequest {
    * concurrent runs that continue one thread never write into it together.
    */
   forkSession: boolean;
-  threadParams: Pick<ParamsOf<'thread/start'>, 'sandbox' | 'approvalPolicy' | 'model' | 'config'>;
+  threadParams: Pick<
+    ParamsOf<'thread/start'>,
+    'sandbox' | 'approvalPolicy' | 'model' | 'config' | 'developerInstructions'
+  >;
   turnParams: Omit<ParamsOf<'turn/start'>, 'threadId'>;
   /**
    * Declared workflow plugins, or an empty list for titles. Undefined for direct chat,
    * which keeps the user's setup. Scoped threads also restrict MCP servers (`./scope`).
    */
   nodePlugins: readonly string[] | undefined;
+  /** The host's `workflowSkills` for a workflow node, offered in its developer instructions. */
+  nodeSkills: readonly string[];
   hasOutputFormat: boolean;
   model: string | undefined;
   /** Receives the thread id as soon as it exists, so a failure can still carry it. */
@@ -569,6 +585,13 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
     const scope = applyNodeScope(threadParams.config ?? {}, inventory, nodePlugins);
     threadParams = { ...threadParams, config: scope.config };
     declared = scope.declared;
+  }
+  if (request.nodeSkills.length > 0) {
+    const skills = await readWorkflowSkills(connection, {
+      cwd: request.cwd,
+      names: request.nodeSkills,
+    });
+    threadParams = { ...threadParams, developerInstructions: skillCatalog(skills) };
   }
   // A resumed or forked thread needs the same config: Codex does not store it with the
   // thread, and a fork without it loads the user's MCP servers and plugins again.
@@ -1041,11 +1064,13 @@ export class CodexProvider implements IAgentProvider {
       );
 
       const workflowNode = isWorkflowNode(requestOptions);
+      // The host's workflowPlugins/workflowSkills join every workflow node's own list.
       const nodePlugins = titleRequest
         ? []
         : workflowNode
-          ? (requestOptions?.nodeConfig?.plugins ?? [])
+          ? union(requestOptions?.nodeConfig?.plugins, codexConfig.workflowPlugins)
           : undefined;
+      const nodeSkills = workflowNode && !titleRequest ? (codexConfig.workflowSkills ?? []) : [];
       connection = AppServerConnection.start(
         binary,
         [
@@ -1082,6 +1107,7 @@ export class CodexProvider implements IAgentProvider {
           ...(outputSchema !== undefined ? { outputSchema } : {}),
         },
         nodePlugins,
+        nodeSkills,
         hasOutputFormat,
         model,
         onThread: id => {

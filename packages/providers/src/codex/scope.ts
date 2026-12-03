@@ -47,6 +47,11 @@ export interface CodexInventory {
   installedPlugins: string[];
   /** MCP server names of each named plugin, by id. */
   namedPluginServers: Record<string, string[]>;
+  /**
+   * The skills of each named plugin, as `plugin/read` reports them. `skills/list` follows the
+   * user's own plugin settings, so it leaves out a plugin the node turns on for its thread.
+   */
+  namedPluginSkills: WorkflowSkill[];
 }
 
 // Only the fields Archon reads; Codex adds fields freely, and they are ignored. Each schema
@@ -70,25 +75,24 @@ const pluginInstalledSchema: z.ZodType<{
   ),
 });
 type Marketplace = z.infer<typeof pluginInstalledSchema>['marketplaces'][number];
-const pluginReadSchema: z.ZodType<{ plugin: Pick<PluginDetail, 'mcpServers'> }> = z.object({
-  plugin: z.object({ mcpServers: z.array(z.string()) }),
+const skillSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  path: z.string().nullable(),
+  enabled: z.boolean(),
+});
+const pluginReadSchema: z.ZodType<{
+  plugin: Pick<PluginDetail, 'mcpServers'> & {
+    skills: Pick<SkillSummary, 'name' | 'description' | 'path' | 'enabled'>[];
+  };
+}> = z.object({
+  plugin: z.object({ mcpServers: z.array(z.string()), skills: z.array(skillSchema) }),
 });
 // Codex generates no `skills/list` response type; each listed skill binds to `SkillSummary`.
 const skillsListSchema: z.ZodType<{
   data: { skills: Pick<SkillSummary, 'name' | 'description' | 'path' | 'enabled'>[] }[];
 }> = z.object({
-  data: z.array(
-    z.object({
-      skills: z.array(
-        z.object({
-          name: z.string(),
-          description: z.string(),
-          path: z.string().nullable(),
-          enabled: z.boolean(),
-        })
-      ),
-    })
-  ),
+  data: z.array(z.object({ skills: z.array(skillSchema) })),
 });
 
 /** Every status Codex reports; the record makes a regenerated union fail the build until listed. */
@@ -173,6 +177,7 @@ export async function readCodexInventory(
     configuredServers: Object.keys(config.config.mcp_servers ?? {}),
     installedPlugins: [],
     namedPluginServers: {},
+    namedPluginSkills: [],
   };
   if (plugins.length === 0) return inventory;
 
@@ -210,6 +215,9 @@ export async function readCodexInventory(
       pluginReadSchema
     );
     inventory.namedPluginServers[id] = detail.plugin.mcpServers;
+    for (const { name, description, path, enabled } of detail.plugin.skills) {
+      if (enabled && path) inventory.namedPluginSkills.push({ name, description, path });
+    }
   }
   return inventory;
 }
@@ -326,9 +334,9 @@ export interface WorkflowSkill {
  */
 export async function readWorkflowSkills(
   connection: AppServerConnection,
-  input: { cwd: string; names: readonly string[] }
+  input: { cwd: string; names: readonly string[]; pluginSkills: readonly WorkflowSkill[] }
 ): Promise<WorkflowSkill[]> {
-  const { cwd, names } = input;
+  const { cwd, names, pluginSkills } = input;
   const { data } = await requestScoped(
     connection,
     'skills/list',
@@ -337,14 +345,17 @@ export async function readWorkflowSkills(
   );
   // One name can list several skills (a user's and a repository's): offer each, as Codex does.
   const listed = new Map<string, Map<string, WorkflowSkill>>();
+  const offer = (skill: WorkflowSkill): void => {
+    const byPath = listed.get(skill.name) ?? new Map<string, WorkflowSkill>();
+    byPath.set(skill.path, skill);
+    listed.set(skill.name, byPath);
+  };
   for (const entry of data) {
     for (const { name, description, path, enabled } of entry.skills) {
-      if (!enabled || !path) continue;
-      const byPath = listed.get(name) ?? new Map<string, WorkflowSkill>();
-      byPath.set(path, { name, description, path });
-      listed.set(name, byPath);
+      if (enabled && path) offer({ name, description, path });
     }
   }
+  pluginSkills.forEach(offer);
   const missing = names.filter(name => !listed.has(name));
   if (missing.length > 0) {
     throw new ClassifiedProviderError(
@@ -361,9 +372,13 @@ export async function readWorkflowSkills(
  * where its file is, for the model to read when a task matches.
  */
 export function skillCatalog(skills: readonly WorkflowSkill[]): string {
+  if (skills.length === 0) {
+    return '## Skills\nNo skills are offered for this turn. Any earlier list of skills no longer applies.';
+  }
   return [
     '## Skills',
-    'These skills are installed for this session. A skill is a SKILL.md file of instructions. ' +
+    'These skills are installed for this turn, and this list replaces any earlier one. ' +
+      'A skill is a SKILL.md file of instructions. ' +
       "When the task matches a skill's description, read its file in full first, then follow it.",
     ...skills.map(skill => `- ${skill.name}: ${skill.description} (file: ${skill.path})`),
   ].join('\n');

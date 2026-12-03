@@ -431,6 +431,55 @@ describe('Codex capability scope on the real binary', () => {
   );
 
   test(
+    'a host skill of a plugin the user turned off is offered when the host also names the plugin',
+    async () => {
+      // plugin/install wrote alpha's table with `enabled = true`; turn it off in place.
+      const configPath = join(home, 'config.toml');
+      const original = await readFile(configPath, 'utf8');
+      const disabled = original.replace(
+        /(\[plugins\."alpha@fixture"\]\s*\nenabled = )true/,
+        '$1false'
+      );
+      expect(disabled).not.toBe(original);
+      await writeFile(configPath, disabled);
+      try {
+        const chunks = await runRequest({
+          assistantConfig: {
+            workflowPlugins: ['alpha@fixture'],
+            workflowSkills: ['alpha:alpha-skill'],
+          },
+          nodeConfig: { nodeId: 'scoped' },
+        });
+        expect(resultOf(chunks).failure?.class).not.toBe('misconfigured');
+        expect(modelRequests.at(-1) ?? '').toContain('- alpha:alpha-skill: ');
+      } finally {
+        await writeFile(configPath, original);
+      }
+    },
+    testTimeout(20_000)
+  );
+
+  test(
+    'a resumed or forked thread whose host stopped offering a skill is told the old list no longer applies',
+    async () => {
+      const sessionId = resultOf(
+        await runRequest({
+          assistantConfig: { workflowSkills: ['ambient-fixture'] },
+          nodeConfig: { nodeId: 'scoped' },
+        })
+      ).sessionId;
+      for (const forkSession of [false, true]) {
+        modelRequests = [];
+        await runRequest({ nodeConfig: { nodeId: 'scoped' }, forkSession }, sessionId);
+        expect(modelRequests.at(-1) ?? '').toContain(
+          'No skills are offered for this turn. Any earlier list of skills no longer applies.'
+        );
+      }
+    },
+    testTimeout(40_000)
+  );
+
+  test(
     'a resumed thread keeps a named plugin’s scope',
     async () => {
       const sessionId = resultOf(await runNode({ plugins: ['alpha@fixture'] })).sessionId;

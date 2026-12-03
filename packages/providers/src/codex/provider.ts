@@ -56,6 +56,7 @@ import {
   readCodexInventory,
   readWorkflowSkills,
   skillCatalog,
+  type WorkflowSkill,
 } from './scope';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
 import type { ThreadItem } from './protocol/v2/ThreadItem';
@@ -544,8 +545,11 @@ interface TurnRequest {
    * which keeps the user's setup. Scoped threads also restrict MCP servers (`./scope`).
    */
   nodePlugins: readonly string[] | undefined;
-  /** The host's `workflowSkills` for a workflow node, offered at the head of every turn. */
-  nodeSkills: readonly string[];
+  /**
+   * The host's `workflowSkills` for a workflow node, offered at the head of every turn.
+   * Undefined for titles and direct chat.
+   */
+  nodeSkills: readonly string[] | undefined;
   hasOutputFormat: boolean;
   model: string | undefined;
   /** Receives the thread id as soon as it exists, so a failure can still carry it. */
@@ -573,6 +577,7 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
 
   let { threadParams } = request;
   let declared: string[] | undefined;
+  let pluginSkills: WorkflowSkill[] = [];
   if (nodePlugins) {
     const inventory = await readCodexInventory(connection, {
       cwd: request.cwd,
@@ -582,16 +587,23 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
     const scope = applyNodeScope(threadParams.config ?? {}, inventory, nodePlugins);
     threadParams = { ...threadParams, config: scope.config };
     declared = scope.declared;
+    pluginSkills = inventory.namedPluginSkills;
   }
   // The catalog rides in every turn, as a node's systemPrompt does: a resumed or forked thread
   // keeps its first developer message and takes no new one, so a thread could not learn of a
-  // skill offered after it started.
+  // skill offered after it started. A continued thread without skills is told so, since an
+  // earlier turn's catalog stays in its history.
   let { turnParams } = request;
-  if (request.nodeSkills.length > 0) {
-    const skills = await readWorkflowSkills(connection, {
-      cwd: request.cwd,
-      names: request.nodeSkills,
-    });
+  const { nodeSkills } = request;
+  if (nodeSkills && (nodeSkills.length > 0 || request.resumeSessionId)) {
+    const skills =
+      nodeSkills.length > 0
+        ? await readWorkflowSkills(connection, {
+            cwd: request.cwd,
+            names: nodeSkills,
+            pluginSkills,
+          })
+        : [];
     const catalog = { type: 'text' as const, text: skillCatalog(skills), text_elements: [] };
     turnParams = { ...turnParams, input: [catalog, ...turnParams.input] };
   }
@@ -1069,7 +1081,8 @@ export class CodexProvider implements IAgentProvider {
         : workflowNode
           ? union(requestOptions?.nodeConfig?.plugins, codexConfig.workflowPlugins)
           : undefined;
-      const nodeSkills = workflowNode && !titleRequest ? (codexConfig.workflowSkills ?? []) : [];
+      const nodeSkills =
+        workflowNode && !titleRequest ? (codexConfig.workflowSkills ?? []) : undefined;
       connection = AppServerConnection.start(
         binary,
         [

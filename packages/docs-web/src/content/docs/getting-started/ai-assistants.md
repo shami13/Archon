@@ -270,7 +270,7 @@ assistants:
     # workflowSkills: [graphify]
 ```
 
-`workflowPlugins` join every workflow node's own `plugins:`: a named plugin that is not installed fails the node before its thread starts. A workflow node's thread hides Codex's own skill catalog, so `workflowSkills` are offered at the head of every turn instead, resumed and forked threads included: each skill's description and the path of its `SKILL.md`, which the model reads when a task matches. Your own `developer_instructions` stay as they are. Name them as `skills/list` reports them (a plugin's skill as `plugin:skill`); a name Codex does not list, or lists disabled, fails the node. Neither changes direct chat. Both suit the global `~/.archon/config.yaml` of one host.
+`workflowPlugins` join every workflow node's own `plugins:`: a named plugin that is not installed fails the node before its thread starts. A workflow node's thread hides Codex's own skill catalog, so `workflowSkills` are offered at the head of every turn instead, resumed and forked threads included: each skill's description and the path of its `SKILL.md`, which the model reads when a task matches. Your own `developer_instructions` stay as they are. A skill of a plugin in `workflowPlugins` is found even when your own Codex config turns that plugin off, and a continued thread that is no longer offered skills is told that earlier lists no longer apply. Name them as `skills/list` reports them (a plugin's skill as `plugin:skill`); a name Codex does not list, or lists disabled, fails the node. Neither changes direct chat. Both suit the global `~/.archon/config.yaml` of one host.
 
 ### Set as Default (Optional)
 

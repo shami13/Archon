@@ -1247,6 +1247,36 @@ describe('CodexProvider', () => {
       expect(server.processes.at(-1)?.methods).not.toContain('skills/list');
     });
 
+    test('a continued node thread without skills is told earlier skill lists no longer apply', async () => {
+      const { provider, server } = providerWith();
+      for (const [resumeId, forkSession] of [
+        [undefined, false],
+        ['existing-thread', false],
+        ['existing-thread', true],
+      ] as const) {
+        await run(provider, { ...node, forkSession }, resumeId);
+        const process = server.processes.at(-1);
+        expect(process?.methods).not.toContain('skills/list');
+        const input = process?.requests.find(r => r.method === 'turn/start')?.params.input as {
+          text: string;
+        }[];
+        expect(input.map(item => item.text)).toEqual(
+          resumeId
+            ? [
+                '## Skills\nNo skills are offered for this turn. Any earlier list of skills no longer applies.',
+                'test prompt',
+              ]
+            : ['test prompt']
+        );
+      }
+      // Direct chat continues as the user set it up.
+      await run(provider, undefined, 'existing-thread');
+      expect(
+        server.processes.at(-1)?.requests.find(r => r.method === 'turn/start')?.params
+          .input as unknown[]
+      ).toHaveLength(1);
+    });
+
     test('every skill Codex lists under a requested name is offered', async () => {
       const skill = { name: 'fixture', description: 'Fixture skill.', enabled: true };
       const { provider, server } = providerWith({

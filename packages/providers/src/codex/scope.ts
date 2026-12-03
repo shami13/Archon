@@ -350,12 +350,19 @@ export async function readWorkflowSkills(
     byPath.set(skill.path, skill);
     listed.set(skill.name, byPath);
   };
+  const disabled = new Set<string>();
   for (const entry of data) {
     for (const { name, description, path, enabled } of entry.skills) {
-      if (enabled && path) offer({ name, description, path });
+      if (!enabled) disabled.add(name);
+      else if (path) offer({ name, description, path });
     }
   }
-  pluginSkills.forEach(offer);
+  // `plugin/read` only fills in names `skills/list` leaves out (a plugin the user turned off);
+  // a skill the user disabled by itself stays disabled.
+  const fromList = new Set(listed.keys());
+  for (const skill of pluginSkills) {
+    if (!fromList.has(skill.name) && !disabled.has(skill.name)) offer(skill);
+  }
   const missing = names.filter(name => !listed.has(name));
   if (missing.length > 0) {
     throw new ClassifiedProviderError(

@@ -56,7 +56,6 @@ import {
   readCodexInventory,
   readWorkflowSkills,
   skillCatalog,
-  type WorkflowSkill,
 } from './scope';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
 import type { ThreadItem } from './protocol/v2/ThreadItem';
@@ -577,7 +576,6 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
 
   let { threadParams } = request;
   let declared: string[] | undefined;
-  let pluginSkills: WorkflowSkill[] = [];
   if (nodePlugins) {
     const inventory = await readCodexInventory(connection, {
       cwd: request.cwd,
@@ -587,7 +585,6 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
     const scope = applyNodeScope(threadParams.config ?? {}, inventory, nodePlugins);
     threadParams = { ...threadParams, config: scope.config };
     declared = scope.declared;
-    pluginSkills = inventory.namedPluginSkills;
   }
   // The catalog rides in every turn, as a node's systemPrompt does: a resumed or forked thread
   // keeps its first developer message and takes no new one, so a thread could not learn of a
@@ -598,11 +595,7 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
   if (nodeSkills && (nodeSkills.length > 0 || request.resumeSessionId)) {
     const skills =
       nodeSkills.length > 0
-        ? await readWorkflowSkills(connection, {
-            cwd: request.cwd,
-            names: nodeSkills,
-            pluginSkills,
-          })
+        ? await readWorkflowSkills(connection, { cwd: request.cwd, names: nodeSkills })
         : [];
     const catalog = { type: 'text' as const, text: skillCatalog(skills), text_elements: [] };
     turnParams = { ...turnParams, input: [catalog, ...turnParams.input] };
@@ -1090,7 +1083,16 @@ export class CodexProvider implements IAgentProvider {
           // A user who turned plugins off globally gets an empty `plugin/installed`, so a
           // node that names plugins could not find them. This process serves only this
           // node's thread, and the thread config switches off every plugin it does not name.
-          ...(nodePlugins?.length ? ['-c', 'features.plugins=true'] : []),
+          // Each named plugin is on for the process too, so `skills/list` reports its skills
+          // where Codex installed them, minus any the user disabled by path. The key stays
+          // bare: Codex's `-c` splits on dots and does not read a quoted segment.
+          ...(nodePlugins?.length
+            ? [
+                '-c',
+                'features.plugins=true',
+                ...nodePlugins.flatMap(id => ['-c', `plugins.${id}.enabled=true`]),
+              ]
+            : []),
         ],
         env,
         this.spawner,

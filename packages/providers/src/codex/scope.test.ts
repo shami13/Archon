@@ -7,7 +7,6 @@ const inventory: CodexInventory = {
   configuredServers: ['posthog', 'notion'],
   installedPlugins: ['alpha@fixture', 'beta@fixture'],
   namedPluginServers: { 'alpha@fixture': ['alpha_srv'] },
-  namedPluginSkills: [],
 };
 
 const base = { skills: { include_instructions: false } };

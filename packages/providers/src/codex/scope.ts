@@ -47,11 +47,6 @@ export interface CodexInventory {
   installedPlugins: string[];
   /** MCP server names of each named plugin, by id. */
   namedPluginServers: Record<string, string[]>;
-  /**
-   * The skills of each named plugin, as `plugin/read` reports them. `skills/list` follows the
-   * user's own plugin settings, so it leaves out a plugin the node turns on for its thread.
-   */
-  namedPluginSkills: WorkflowSkill[];
 }
 
 // Only the fields Archon reads; Codex adds fields freely, and they are ignored. Each schema
@@ -81,12 +76,8 @@ const skillSchema = z.object({
   path: z.string().nullable(),
   enabled: z.boolean(),
 });
-const pluginReadSchema: z.ZodType<{
-  plugin: Pick<PluginDetail, 'mcpServers'> & {
-    skills: Pick<SkillSummary, 'name' | 'description' | 'path' | 'enabled'>[];
-  };
-}> = z.object({
-  plugin: z.object({ mcpServers: z.array(z.string()), skills: z.array(skillSchema) }),
+const pluginReadSchema: z.ZodType<{ plugin: Pick<PluginDetail, 'mcpServers'> }> = z.object({
+  plugin: z.object({ mcpServers: z.array(z.string()) }),
 });
 // Codex generates no `skills/list` response type; each listed skill binds to `SkillSummary`.
 const skillsListSchema: z.ZodType<{
@@ -177,7 +168,6 @@ export async function readCodexInventory(
     configuredServers: Object.keys(config.config.mcp_servers ?? {}),
     installedPlugins: [],
     namedPluginServers: {},
-    namedPluginSkills: [],
   };
   if (plugins.length === 0) return inventory;
 
@@ -215,9 +205,6 @@ export async function readCodexInventory(
       pluginReadSchema
     );
     inventory.namedPluginServers[id] = detail.plugin.mcpServers;
-    for (const { name, description, path, enabled } of detail.plugin.skills) {
-      if (enabled && path) inventory.namedPluginSkills.push({ name, description, path });
-    }
   }
   return inventory;
 }
@@ -334,9 +321,9 @@ export interface WorkflowSkill {
  */
 export async function readWorkflowSkills(
   connection: AppServerConnection,
-  input: { cwd: string; names: readonly string[]; pluginSkills: readonly WorkflowSkill[] }
+  input: { cwd: string; names: readonly string[] }
 ): Promise<WorkflowSkill[]> {
-  const { cwd, names, pluginSkills } = input;
+  const { cwd, names } = input;
   const { data } = await requestScoped(
     connection,
     'skills/list',
@@ -345,23 +332,13 @@ export async function readWorkflowSkills(
   );
   // One name can list several skills (a user's and a repository's): offer each, as Codex does.
   const listed = new Map<string, Map<string, WorkflowSkill>>();
-  const offer = (skill: WorkflowSkill): void => {
-    const byPath = listed.get(skill.name) ?? new Map<string, WorkflowSkill>();
-    byPath.set(skill.path, skill);
-    listed.set(skill.name, byPath);
-  };
-  const disabled = new Set<string>();
   for (const entry of data) {
     for (const { name, description, path, enabled } of entry.skills) {
-      if (!enabled) disabled.add(name);
-      else if (path) offer({ name, description, path });
+      if (!enabled || !path) continue;
+      const byPath = listed.get(name) ?? new Map<string, WorkflowSkill>();
+      byPath.set(path, { name, description, path });
+      listed.set(name, byPath);
     }
-  }
-  // `plugin/read` only fills in names `skills/list` leaves out (a plugin the user turned off);
-  // a skill the user disabled by itself stays disabled.
-  const fromList = new Set(listed.keys());
-  for (const skill of pluginSkills) {
-    if (!fromList.has(skill.name) && !disabled.has(skill.name)) offer(skill);
   }
   const missing = names.filter(name => !listed.has(name));
   if (missing.length > 0) {

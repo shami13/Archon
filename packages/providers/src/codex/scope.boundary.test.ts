@@ -485,6 +485,41 @@ describe('Codex capability scope on the real binary', () => {
   );
 
   test(
+    'a host skill disabled by path stays disabled when the user also turned its plugin off',
+    async () => {
+      const [installed] = await Array.fromAsync(
+        new Bun.Glob('plugins/cache/**/alpha-skill/SKILL.md').scan({ cwd: home, absolute: true })
+      );
+      expect(installed).toBeDefined();
+      const configPath = join(home, 'config.toml');
+      const original = await readFile(configPath, 'utf8');
+      const disabled = original.replace(
+        /(\[plugins\."alpha@fixture"\]\s*\nenabled = )true/,
+        '$1false'
+      );
+      expect(disabled).not.toBe(original);
+      await writeFile(
+        configPath,
+        `${disabled}\n[[skills.config]]\npath = ${toml(installed)}\nenabled = false\n`
+      );
+      try {
+        const chunks = await runRequest({
+          assistantConfig: {
+            workflowPlugins: ['alpha@fixture'],
+            workflowSkills: ['alpha:alpha-skill'],
+          },
+          nodeConfig: { nodeId: 'scoped' },
+        });
+        expect(resultOf(chunks).failure?.class).toBe('misconfigured');
+        expect(modelRequests).toHaveLength(0);
+      } finally {
+        await writeFile(configPath, original);
+      }
+    },
+    testTimeout(20_000)
+  );
+
+  test(
     'a resumed or forked thread whose host stopped offering a skill is told the old list no longer applies',
     async () => {
       const sessionId = resultOf(

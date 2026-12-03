@@ -7,7 +7,7 @@ import { createLogger } from '@archon/paths';
 import { parseClaudeSettingSources } from '@archon/paths/skills';
 import type { ClaudeProviderDefaults } from '../types';
 import { z } from 'zod';
-import { configStringSchema, parseConfigSchema } from '../shared/run-config';
+import { configStringSchema, nonEmptyStrings, parseConfigSchema } from '../shared/run-config';
 
 // Re-export so consumers can import the type from either location
 export type { ClaudeProviderDefaults } from '../types';
@@ -52,14 +52,6 @@ export function parseClaudeConfig(raw: Record<string, unknown>): ClaudeProviderD
   }
 
   return result;
-}
-
-/** The trimmed non-empty strings of an array, or undefined when raw is not an array. */
-function nonEmptyStrings(raw: unknown): string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  return raw
-    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-    .map(v => v.trim());
 }
 
 const nameList = z.array(configStringSchema);

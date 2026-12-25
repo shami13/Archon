@@ -355,7 +355,8 @@ nodes:
     depends_on: [subject]
     when: "$INPUTS.stamp != ''"
     with:
-      command: "$INPUTS.stamp"
+      # Not `command:`: consumers that verify a command node's file reject a bound value there.
+      stamp_command: "$INPUTS.stamp"
       pr: "$subject.output.pr"
       head: "$subject.output.head"
     output_format:

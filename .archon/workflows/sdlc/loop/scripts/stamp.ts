@@ -9,7 +9,7 @@
  * not approved. It never fails the run: the reviewer and the merge gate read `status`.
  *
  * Bound inputs (`with:` bindings, canonical text in env):
- * - INPUTS_COMMAND: the caller's `stamp` input.
+ * - INPUTS_STAMP_COMMAND: the caller's `stamp` input.
  * - INPUTS_PR: the pull request URL (`$subject.output.pr`); empty when nothing was delivered.
  * - INPUTS_HEAD: the head the app check tests (`$subject.output.head`).
  *
@@ -68,5 +68,5 @@ function stamp(command: string, pr: string, head: string): Stamp {
 }
 
 if (import.meta.main) {
-  emit(stamp(trimmed(process.env.INPUTS_COMMAND), trimmed(process.env.INPUTS_PR), trimmed(process.env.INPUTS_HEAD)));
+  emit(stamp(trimmed(process.env.INPUTS_STAMP_COMMAND), trimmed(process.env.INPUTS_PR), trimmed(process.env.INPUTS_HEAD)));
 }

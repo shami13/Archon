@@ -77,7 +77,8 @@ inputs:
     description: >-
       Optional trusted command run in the run's checkout as its last step, however
       the run ended, to delete what the lap built and no longer needs (test data,
-      build caches). Empty skips it.
+      build caches). Empty runs only the loop's own sweep of build trees in the
+      run's artifacts.
   claim_hours:
     default: "6"
     description: >-
@@ -504,18 +505,23 @@ nodes:
       pr: "$pick.output.pr"
 
   # Delete what this lap built and no longer needs, after everything else finished,
-  # failed or was skipped. A failed cleanup is reported but never fails the run.
+  # failed or was skipped: any build tree the app check left among the run's artifacts
+  # (seen: 3.5 GB of Android build kept two days as evidence), then the caller's own
+  # cleanup. A failed cleanup is reported but never fails the run.
   - id: cleanup
     depends_on: [release]
     trigger_rule: all_done
-    when: "$pick.output.route != 'none' && $INPUTS.cleanup != ''"
+    when: "$pick.output.route != 'none'"
     timeout: 600000
     bash: |
-      if eval "$INPUTS_CLEANUP" >&2; then
-        echo '{"ok":true}'
-      else
-        echo '{"ok":false}'
+      ok=true
+      if [ -d "$ARTIFACTS_DIR" ]; then
+        find "$ARTIFACTS_DIR" -type d -name build -prune -exec rm -rf {} + >&2 || ok=false
       fi
+      if [ -n "$INPUTS_CLEANUP" ]; then
+        eval "$INPUTS_CLEANUP" >&2 || ok=false
+      fi
+      echo "{\"ok\":$ok}"
     output_format:
       type: object
       properties: { ok: { type: boolean } }

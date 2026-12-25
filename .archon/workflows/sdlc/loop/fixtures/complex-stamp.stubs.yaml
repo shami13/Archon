@@ -187,4 +187,4 @@ fixture:
     runtime: /private/run-the-app.md
     holdout: /private/holdout.md
     stamp: python3 scripts/stamp_codex_review.py
-exec-code: false
+exec-code: true

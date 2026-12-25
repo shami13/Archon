@@ -490,7 +490,7 @@ nodes:
   - id: land
     script: land
     runtime: bun
-    depends_on: [subject, check-app, evidence, stamp, review]
+    depends_on: [subject, check-app, evidence, review]
     when: "$review.output.outcome == 'merge' && $INPUTS.merge == 'auto'"
     with:
       pr: "$review.output.pr"

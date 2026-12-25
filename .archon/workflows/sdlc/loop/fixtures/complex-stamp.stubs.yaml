@@ -1,7 +1,8 @@
 # Dry-run fixture: the complex route with a review stamp command (Archon#11). The
 # delivery pipeline ran no external review gate, so the loop runs the caller's
 # `stamp` command on the head and hands its result to the reviewer, which approves
-# (merge mode manual). Stubs as in complex.stubs.yaml; stamp.ts itself is tested in
+# (merge mode manual); stamp-gate executes and lets that approval stand. Stubs as in
+# complex.stubs.yaml; stamp.ts and stamp-gate.ts are tested in
 # .archon/scripts/__tests__/loop-stamp.test.ts.
 pick:
   route: complex
@@ -179,6 +180,7 @@ fixture:
   - evidence
   - stamp
   - review
+  - stamp-gate
   - release
   resolved-text-contains:
     ship__triage__triage: https://github.com/example/app/issues/6

@@ -483,6 +483,27 @@ nodes:
         reason: { type: string }
       required: [outcome, pr, sha, delivers, dispositions, judge_changes, reason]
 
+  # Holds the reviewer's `merge` or `approved` to the caller's review stamp (no model):
+  # a head the stamp did not approve gets `Loop review: review unavailable`, so its
+  # approval does not stand and the next lap continues the pull request.
+  - id: stamp-gate
+    script: stamp-gate
+    runtime: bun
+    depends_on: [review]
+    when: "$INPUTS.stamp != ''"
+    with:
+      stamp: { from: "$stamp.output", if_skipped: "" }
+      outcome: "$review.output.outcome"
+      sha: "$review.output.sha"
+      pr: "$review.output.pr"
+      route: "$pick.output.route"
+    output_format:
+      type: object
+      properties:
+        ok: { type: boolean }
+        reason: { type: string }
+      required: [ok, reason]
+
   # The merge gate (no model). Merges the reviewed commit only when the evidence held,
   # every failing line has the reviewer's re-check or default-branch proof, every
   # pre-existing failure and question is tracked or decided, no shipping node failed,
@@ -530,7 +551,7 @@ nodes:
   - id: release
     script: release
     runtime: bun
-    depends_on: [claim, review, land, deploy]
+    depends_on: [claim, review, stamp-gate, land, deploy]
     trigger_rule: all_done
     when: "$pick.output.route != 'none' && $claim.output.held == 'true'"
     with:

@@ -109,3 +109,42 @@ describe('merge gate on the review stamp', () => {
     expect(stampRefusal('', sha, false)).toBeNull();
   });
 });
+
+describe('stamp gate after the review', () => {
+  const GATE = join(import.meta.dir, '../../workflows/sdlc/loop/scripts/stamp-gate.ts');
+  const sha = 'e'.repeat(40);
+
+  function gate(outcome: string, stamp: string): { result: { ok: boolean; reason: string }; comments: string } {
+    const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'loop-stamp-gate-')));
+    const log = join(root, 'gh.log');
+    writeFileSync(join(root, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`);
+    chmodSync(join(root, 'gh'), 0o755);
+    const run = Bun.spawnSync(['bun', GATE], {
+      cwd: root,
+      env: { ...process.env, PATH: `${root}:${process.env.PATH ?? ''}`, INPUTS_STAMP: stamp, INPUTS_OUTCOME: outcome, INPUTS_SHA: sha, INPUTS_PR: PR, INPUTS_ROUTE: 'complex' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect(run.exitCode).toBe(0);
+    return { result: JSON.parse(run.stdout.toString()) as { ok: boolean; reason: string }, comments: existsSync(log) ? readFileSync(log, 'utf8') : '' };
+  }
+  const stamped = (status: string, head = sha): string => JSON.stringify({ status, head, output: '' });
+
+  it('lets an approval of the stamped head stand, and ignores outcomes that approve nothing', () => {
+    expect(gate('approved', stamped('approved'))).toEqual({ result: { ok: true, reason: `the review stamp approved ${sha}` }, comments: '' });
+    expect(gate('sent-back', stamped('findings')).comments).toBe('');
+  });
+
+  it('withdraws an approval or merge of a head the stamp did not approve', () => {
+    for (const [outcome, stamp] of [
+      ['approved', stamped('findings')],
+      ['approved', stamped('unavailable')],
+      ['merge', stamped('approved', 'f'.repeat(40))],
+      ['approved', ''],
+    ]) {
+      const { result, comments } = gate(outcome, stamp);
+      expect(result.ok).toBe(false);
+      expect(comments).toContain(`pr comment ${PR} --body Loop review: review unavailable (route: complex)`);
+    }
+  });
+});

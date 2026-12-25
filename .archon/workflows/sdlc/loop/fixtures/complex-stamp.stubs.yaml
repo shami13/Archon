@@ -1,7 +1,8 @@
 # Dry-run fixture: the complex route with a review stamp command (Archon#11). The
-# delivery pipeline ran no external review gate, so the reviewer gets the caller's
-# `stamp` command and runs it on the pull request's head before it approves; the
-# stubbed reviewer approves (merge mode manual). Stubs as in complex.stubs.yaml.
+# delivery pipeline ran no external review gate, so the loop runs the caller's
+# `stamp` command on the head and hands its result to the reviewer, which approves
+# (merge mode manual). Stubs as in complex.stubs.yaml; stamp.ts itself is tested in
+# .archon/scripts/__tests__/loop-stamp.test.ts.
 pick:
   route: complex
   target: https://github.com/example/app/issues/6
@@ -148,6 +149,10 @@ evidence:
   problems: ""
   overall: "PASS"
   checked_at: "1700000100000"
+stamp:
+  status: approved
+  head: fixturehead
+  output: "stub: the review stamp approved fixturehead"
 review:
   outcome: approved
   pr: https://github.com/example/app/pull/11
@@ -172,13 +177,14 @@ fixture:
   - subject
   - check-app
   - evidence
+  - stamp
   - review
   - release
   resolved-text-contains:
     ship__triage__triage: https://github.com/example/app/issues/6
-    review: "Review stamp command (empty when the project declares none): `python3 scripts/stamp_codex_review.py`"
+    review: "stub: the review stamp approved fixturehead"
   inputs:
     runtime: /private/run-the-app.md
     holdout: /private/holdout.md
     stamp: python3 scripts/stamp_codex_review.py
-exec-code: true
+exec-code: false

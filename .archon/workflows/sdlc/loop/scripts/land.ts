@@ -15,6 +15,7 @@
  * this loop's own builder never records: that work goes through archon-deliver. With the
  * gate on, a moved base is refused rather than merged in, since the merge would be a head
  * no Copilot review covers.
+ * A caller with a review stamp command (`stamp`) merges only the head that stamp approved.
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -30,6 +31,7 @@ import {
   recordRefusals,
   refusalDecision,
   shipFailuresInLog,
+  stampRefusal,
   untestedMerge,
 } from '../../.shared/merge-gate.ts';
 
@@ -78,6 +80,8 @@ const refusals = recordRefusals({
     return tracking.get(number) ?? false;
   },
 });
+const stamped = stampRefusal(text(process.env.INPUTS_STAMP), sha, trimmed(process.env.INPUTS_STAMP_COMMAND) !== '');
+if (stamped !== null) refusals.push(stamped);
 if (route === 'complex' && !existsSync(logPath)) refusals.push('the run log is missing, so a failed shipping step cannot be ruled out');
 const prNumber = (url: string): string => /\/pull\/(\d+)/.exec(url)?.[1] ?? url;
 if (report.pr !== '' && prNumber(report.pr) !== prNumber(prUrl)) refusals.push(`the app check tested ${report.pr}, not ${prUrl}`);

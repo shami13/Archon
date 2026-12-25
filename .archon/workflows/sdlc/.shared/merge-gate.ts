@@ -227,6 +227,23 @@ export interface GateFacts {
   readonly issueExists: (ref: string) => boolean;
 }
 
+/**
+ * Why the caller's review stamp does not let `sha` merge, or null when it approved that head.
+ * `required`: the caller set a stamp command, so a missing result refuses too.
+ */
+export function stampRefusal(json: string, sha: string, required: boolean): string | null {
+  if (json.trim() === '') return required ? 'the review stamp did not run' : null;
+  let result: { status?: unknown; head?: unknown };
+  try {
+    result = JSON.parse(json) as { status?: unknown; head?: unknown };
+  } catch {
+    return 'the review stamp result is unreadable';
+  }
+  if (result.status !== 'approved') return `the review stamp did not approve the head (${String(result.status)})`;
+  if (result.head !== sha) return `the review stamp approved ${String(result.head).slice(0, 12)}, not ${sha.slice(0, 12) || '(none named)'}`;
+  return null;
+}
+
 /** Why the record does not support merging; empty when it does. The forge checks are the caller's. */
 export function recordRefusals(facts: GateFacts): string[] {
   const disposition = (id: string): Disposition | undefined => facts.dispositions.get(id);

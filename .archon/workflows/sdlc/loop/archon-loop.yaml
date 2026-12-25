@@ -75,11 +75,12 @@ inputs:
   stamp:
     default: ""
     description: >-
-      Optional trusted command the reviewer runs, with the pull request URL as its
-      last argument, from a checkout of the pull request's head before it returns
-      `merge` or `approved`: it reviews that exact head and writes its approval into
-      the pull request body only when it approves (exit 0 approved, 1 blocking
-      findings, anything else unavailable). Empty: the reviewer runs none.
+      Optional trusted command the loop runs on every route, with the pull request
+      URL as its last argument, from a worktree of the head the lap checks: it reviews
+      that exact head and writes its approval into the pull request body only when it
+      approves (exit 0 approved, 1 blocking findings, anything else unavailable). The
+      reviewer returns `merge` or `approved` and the merge gate merges only a head it
+      approved. Empty runs none.
   cleanup:
     default: ""
     description: >-
@@ -319,7 +320,7 @@ nodes:
   # The external review of a loop-built head, on the simple and continue routes
   # only. A complex lap's pull request is reviewed by archon-deliver's gate when
   # the caller turned it on; when that gate is `none`, nothing reviewed it there,
-  # and the reviewer's `stamp` command is what reviews its head. With the Codex policy it reads the review publish stored for this head
+  # and the caller's `stamp` command (node `stamp`) is what reviews its head. With the Codex policy it reads the review publish stored for this head
   # (the pre-push one) and runs Codex only for a head no review covers, in a
   # worktree of its own; any other policy answers `ran: false`. The reviewer gives
   # every blocking finding a disposition, as it does for the app check's lines.
@@ -342,6 +343,27 @@ nodes:
         blocking: { type: integer }
         findings: { type: string }
       required: [ran, reason, review, head, blocking, findings]
+
+  # The caller's review stamp of the head (input `stamp`), on every route. It never
+  # fails the run: the reviewer reads `status`, and the merge gate refuses a head
+  # it did not approve.
+  - id: stamp
+    script: stamp
+    runtime: bun
+    timeout: 1620000
+    depends_on: [subject]
+    when: "$INPUTS.stamp != ''"
+    with:
+      command: "$INPUTS.stamp"
+      pr: "$subject.output.pr"
+      head: "$subject.output.head"
+    output_format:
+      type: object
+      properties:
+        status: { type: string, enum: [approved, findings, unavailable] }
+        head: { type: string }
+        output: { type: string }
+      required: [status, head, output]
 
   # Black-box check: runs the app against the contract and the holdout before it
   # reads any diff, on the pull request merged with the current default branch. Its
@@ -411,7 +433,7 @@ nodes:
     command: loop-review
     context: fresh
     idle_timeout: 2700000
-    depends_on: [check-app, evidence, external-review]
+    depends_on: [check-app, evidence, external-review, stamp]
     trigger_rule: none_failed_min_one_success
     with:
       route: "$pick.output.route"
@@ -426,7 +448,7 @@ nodes:
       evidence_ok: "$evidence.output.ok"
       evidence_problems: "$evidence.output.problems"
       external_review: { from: "$external-review.output", if_skipped: "" }
-      stamp: "$INPUTS.stamp"
+      stamp: { from: "$stamp.output", if_skipped: "" }
       runtime: "$INPUTS.runtime"
       merge: "$INPUTS.merge"
       rejections: "$INPUTS.rejections"
@@ -468,7 +490,7 @@ nodes:
   - id: land
     script: land
     runtime: bun
-    depends_on: [subject, check-app, evidence, review]
+    depends_on: [subject, check-app, evidence, stamp, review]
     when: "$review.output.outcome == 'merge' && $INPUTS.merge == 'auto'"
     with:
       pr: "$review.output.pr"
@@ -482,6 +504,8 @@ nodes:
       evidence_problems: "$evidence.output.problems"
       review_started: "$evidence.output.checked_at"
       files: "$subject.output.files"
+      stamp: { from: "$stamp.output", if_skipped: "" }
+      stamp_command: "$INPUTS.stamp"
     output_format:
       type: object
       properties:

@@ -1109,7 +1109,7 @@ archon workflow reject <run-id> --json
 Delete old terminal workflow run records, with their events, from the database: runs of the
 project the checkout belongs to that both started and ended over N days ago. A run stays while
 `workflow wake` may still resume it (failed with a scheduled resume not yet triggered) or while a
-run that is not over adopted it. A checkout that belongs to no project deletes nothing unless
+run that adopted it is not completed or cancelled. A checkout that belongs to no project deletes nothing unless
 `--all` is given.
 
 ```bash

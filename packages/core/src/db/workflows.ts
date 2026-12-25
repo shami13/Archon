@@ -2513,8 +2513,9 @@ export async function updateWorkflowActivity(id: string): Promise<void> {
 /**
  * Delete terminal workflow runs that both started and ended over the given number
  * of days ago, with their events. A run stays while `workflow wake` may still
- * resume it (failed, with a scheduled resume not yet triggered) or while a
- * non-terminal run adopted it. With `codebaseId`, only that project's runs go.
+ * resume it (failed, with a scheduled resume not yet triggered) or while a run
+ * that adopted it is not completed or cancelled (a failed one can still resume).
+ * With `codebaseId`, only that project's runs go.
  * Returns the count of deleted runs.
  */
 export async function deleteOldWorkflowRuns(
@@ -2547,26 +2548,13 @@ export async function deleteOldWorkflowRuns(
             AND NOT EXISTS (
               SELECT 1 FROM remote_agent_workflow_runs AS adopter
               WHERE adopter.adopted_from_run_id = remote_agent_workflow_runs.id
-                AND adopter.status NOT IN ('completed', 'failed', 'cancelled')
+                AND adopter.status NOT IN ('completed', 'cancelled')
             )${params.length > 0 ? '\n            AND codebase_id = $1' : ''}`;
   try {
-    return await getDatabase().withTransaction(async query => {
-      // Pin the old rows first, so no run can adopt one or change its status between
-      // the two deletes.
-      await query(
-        `SELECT id FROM remote_agent_workflow_runs WHERE ${old}${rowLockClause()}`,
-        params
-      );
-      // Delete events first (FK reference)
-      await query(
-        `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (
-          SELECT id FROM remote_agent_workflow_runs WHERE ${old}
-        )`,
-        params
-      );
-      const result = await query(`DELETE FROM remote_agent_workflow_runs WHERE ${old}`, params);
-      return { count: result.rowCount ?? 0 };
-    });
+    // One statement: its events go with it (ON DELETE CASCADE in both schemas), so a
+    // run the predicate keeps never loses them.
+    const result = await pool.query(`DELETE FROM remote_agent_workflow_runs WHERE ${old}`, params);
+    return { count: result.rowCount ?? 0 };
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, olderThanDays }, 'db.workflow_runs_cleanup_failed');

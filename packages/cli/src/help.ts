@@ -570,7 +570,7 @@ const scopedOnlyHelp: HelpEntry[] = [
     spec: 'workflow cleanup [days]',
     description:
       "Delete this project's terminal runs that started and ended over N days ago (default: 7; " +
-      '--all: every project). Keeps runs awaiting a scheduled resume or adopted by an active run',
+      '--all: every project). Keeps runs awaiting a scheduled resume or adopted by a run not completed or cancelled',
   },
   {
     command: 'workflow',

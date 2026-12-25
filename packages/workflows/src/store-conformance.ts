@@ -1165,6 +1165,19 @@ export function describeWorkflowStoreConformance(
       expect(await store.getWorkflowRun(elsewhere.id)).toBeNull();
       expect(await store.getWorkflowRunStatus(awaiting.id)).toBe('failed');
     });
+    test('cleanup keeps the source of a failed adopter, which can still resume', async () => {
+      const old = new Date(Date.now() - 4 * 86_400_000);
+      const source = await create(store);
+      await store.failWorkflowRun(source.id, 'failed');
+      await harness.backdate(source.id, { started_at: old, completed_at: old });
+      const adopter = await create(store, { adopted_from_run_id: source.id });
+      await store.failWorkflowRun(adopter.id, 'quota', { scheduledResume: schedule });
+
+      expect(await store.deleteOldWorkflowRuns(2)).toEqual({ count: 0 });
+      expect(await store.getWorkflowRun(adopter.id)).toMatchObject({
+        adopted_from_run_id: source.id,
+      });
+    });
     test('origin-free and chat runs round-trip the supplied provenance', async () => {
       const free = await create(store);
       expect(await store.getWorkflowRun(free.id)).toMatchObject({

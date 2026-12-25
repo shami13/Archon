@@ -741,7 +741,7 @@ export function createInMemoryWorkflowStore(
       const cutoff = Date.now() - days * 86_400_000;
       const adopted = new Set(
         [...runs.values()]
-          .filter(run => !isTerminalRunStatus(run.status))
+          .filter(run => run.status !== 'completed' && run.status !== 'cancelled')
           .map(run => run.adopted_from_run_id)
       );
       const ids = [...runs.values()]

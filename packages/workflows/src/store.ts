@@ -372,7 +372,7 @@ export interface IWorkflowStore
   findAdoptingRuns(runId: string): Promise<WorkflowRun[]>;
   /**
    * Delete terminal runs that started and ended over `olderThanDays` ago, keeping any
-   * a scheduled resume or a non-terminal adopter still needs; only `codebaseId`'s when given.
+   * a scheduled resume or an adopter not completed or cancelled still needs; only `codebaseId`'s when given.
    */
   deleteOldWorkflowRuns(
     olderThanDays: number,

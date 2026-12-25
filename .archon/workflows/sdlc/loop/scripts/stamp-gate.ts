@@ -2,7 +2,8 @@
  * Holds the reviewer's `merge` or `approved` to the caller's review stamp (archon-loop input `stamp`).
  *
  * The reviewer is told to approve only the head the stamp approved; this step, with no model,
- * checks that it did. When the stamp did not approve the head the reviewer named, it posts
+ * checks that it did, and that the pull request's head is still that one. When the stamp did not
+ * approve the head the reviewer named, or the pull request moved past it, it posts
  * `Loop review: review unavailable` on the pull request, so the approval above it does not stand
  * and the next lap continues the pull request. The merge gate refuses that head on its own too.
  *
@@ -33,7 +34,11 @@ function gate(): void {
   const named = trimmed(process.env.INPUTS_SHA);
   const resolved = named === '' ? null : run(['git', 'rev-parse', '--verify', '--quiet', `${named}^{commit}`]);
   const sha = resolved !== null && resolved.code === 0 ? resolved.out.trim() : named;
-  const refusal = stampRefusal(text(process.env.INPUTS_STAMP), sha, true);
+  const view = pr === '' ? null : run(['gh', 'pr', 'view', pr, '--json', 'headRefOid', '--jq', '.headRefOid']);
+  const current = view !== null && view.code === 0 ? view.out.trim() : '';
+  const refusal =
+    stampRefusal(text(process.env.INPUTS_STAMP), sha, true) ??
+    (current === sha ? null : `the pull request's head is ${current.slice(0, 12) || '(unreadable)'} now, not the approved ${sha.slice(0, 12)}`);
   if (refusal === null) {
     emit({ ok: true, reason: `the review stamp approved ${sha}` });
     return;

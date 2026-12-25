@@ -114,14 +114,14 @@ describe('stamp gate after the review', () => {
   const GATE = join(import.meta.dir, '../../workflows/sdlc/loop/scripts/stamp-gate.ts');
   const sha = 'e'.repeat(40);
 
-  function gate(outcome: string, stamp: string): { result: { ok: boolean; reason: string }; comments: string } {
+  function gate(outcome: string, stamp: string, prHead = sha): { result: { ok: boolean; reason: string }; comments: string } {
     const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'loop-stamp-gate-')));
     const log = join(root, 'gh.log');
-    writeFileSync(join(root, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`);
+    writeFileSync(join(root, 'gh'), `#!/bin/sh\n[ "$2" = view ] && { echo "$FAKE_PR_HEAD"; exit 0; }\nprintf '%s\\n' "$*" >> "${log}"\n`);
     chmodSync(join(root, 'gh'), 0o755);
     const run = Bun.spawnSync(['bun', GATE], {
       cwd: root,
-      env: { ...process.env, PATH: `${root}:${process.env.PATH ?? ''}`, INPUTS_STAMP: stamp, INPUTS_OUTCOME: outcome, INPUTS_SHA: sha, INPUTS_PR: PR, INPUTS_ROUTE: 'complex' },
+      env: { ...process.env, PATH: `${root}:${process.env.PATH ?? ''}`, INPUTS_STAMP: stamp, INPUTS_OUTCOME: outcome, INPUTS_SHA: sha, INPUTS_PR: PR, INPUTS_ROUTE: 'complex', FAKE_PR_HEAD: prHead },
       stdout: 'pipe',
       stderr: 'pipe',
     });
@@ -143,6 +143,14 @@ describe('stamp gate after the review', () => {
       ['approved', ''],
     ]) {
       const { result, comments } = gate(outcome, stamp);
+      expect(result.ok).toBe(false);
+      expect(comments).toContain(`pr comment ${PR} --body Loop review: review unavailable (route: complex)`);
+    }
+  });
+
+  it('withdraws an approval when the pull request moved past the stamped head', () => {
+    for (const prHead of ['a'.repeat(40), '']) {
+      const { result, comments } = gate('approved', stamped('approved'), prHead);
       expect(result.ok).toBe(false);
       expect(comments).toContain(`pr comment ${PR} --body Loop review: review unavailable (route: complex)`);
     }

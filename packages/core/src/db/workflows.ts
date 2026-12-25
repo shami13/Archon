@@ -2511,10 +2511,17 @@ export async function updateWorkflowActivity(id: string): Promise<void> {
 }
 
 /**
- * Delete terminal workflow runs older than the given number of days.
+ * Delete terminal workflow runs that both started and ended over the given number
+ * of days ago, with their events. A run stays while `workflow wake` may still
+ * resume it (failed, with a scheduled resume not yet triggered) or while a run
+ * that adopted it is not completed or cancelled (a failed one can still resume).
+ * With `codebaseId`, only that project's runs go.
  * Returns the count of deleted runs.
  */
-export async function deleteOldWorkflowRuns(olderThanDays: number): Promise<{ count: number }> {
+export async function deleteOldWorkflowRuns(
+  olderThanDays: number,
+  options?: { codebaseId?: string }
+): Promise<{ count: number }> {
   // Validate olderThanDays is a safe non-negative integer before SQL interpolation.
   // The dialect has no "date subtract" helper, so we must interpolate — but only after validation.
   if (!Number.isInteger(olderThanDays) || olderThanDays < 0) {
@@ -2522,29 +2529,32 @@ export async function deleteOldWorkflowRuns(olderThanDays: number): Promise<{ co
       `Invalid olderThanDays: ${String(olderThanDays)} (must be a non-negative integer)`
     );
   }
-  const cutoff =
-    getDatabaseType() === 'postgresql'
-      ? `NOW() - INTERVAL '${String(olderThanDays)} days'`
-      : `datetime('now', '-${String(olderThanDays)} days')`;
-  try {
-    return await getDatabase().withTransaction(async query => {
-      // Delete events first (FK reference)
-      await query(
-        `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (
-          SELECT id FROM remote_agent_workflow_runs
-          WHERE status IN ('completed', 'failed', 'cancelled')
+  const postgres = getDatabaseType() === 'postgresql';
+  const cutoff = postgres
+    ? `NOW() - INTERVAL '${String(olderThanDays)} days'`
+    : `datetime('now', '-${String(olderThanDays)} days')`;
+  const scheduledResumeAt = postgres
+    ? "metadata->'scheduled_resume'->>'resumeAt'"
+    : "json_extract(metadata, '$.scheduled_resume.resumeAt')";
+  const scheduledTriggeredAt = postgres
+    ? "metadata->'scheduled_resume'->>'triggeredAt'"
+    : "json_extract(metadata, '$.scheduled_resume.triggeredAt')";
+  const params = options?.codebaseId === undefined ? [] : [options.codebaseId];
+  // Unqualified columns name the outer runs row; the adopter has its own alias.
+  const old = `status IN ('completed', 'failed', 'cancelled')
             AND started_at < ${cutoff}
-        )`,
-        []
-      );
-      const result = await query(
-        `DELETE FROM remote_agent_workflow_runs
-         WHERE status IN ('completed', 'failed', 'cancelled')
-           AND started_at < ${cutoff}`,
-        []
-      );
-      return { count: result.rowCount ?? 0 };
-    });
+            AND COALESCE(completed_at, last_activity_at, started_at) < ${cutoff}
+            AND NOT (status = 'failed' AND ${scheduledResumeAt} IS NOT NULL AND ${scheduledTriggeredAt} IS NULL)
+            AND NOT EXISTS (
+              SELECT 1 FROM remote_agent_workflow_runs AS adopter
+              WHERE adopter.adopted_from_run_id = remote_agent_workflow_runs.id
+                AND adopter.status NOT IN ('completed', 'cancelled')
+            )${params.length > 0 ? '\n            AND codebase_id = $1' : ''}`;
+  try {
+    // One statement: its events go with it (ON DELETE CASCADE in both schemas), so a
+    // run the predicate keeps never loses them.
+    const result = await pool.query(`DELETE FROM remote_agent_workflow_runs WHERE ${old}`, params);
+    return { count: result.rowCount ?? 0 };
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, olderThanDays }, 'db.workflow_runs_cleanup_failed');

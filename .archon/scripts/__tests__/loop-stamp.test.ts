@@ -50,7 +50,7 @@ function stamp(
     env: {
       ...process.env,
       PATH: `${s.bin}:${process.env.PATH ?? ''}`,
-      INPUTS_COMMAND: s.command,
+      INPUTS_STAMP_COMMAND: s.command,
       INPUTS_PR: opts.pr ?? PR,
       INPUTS_HEAD: s.head,
       FAKE_PR_HEAD: opts.prHead ?? s.head,

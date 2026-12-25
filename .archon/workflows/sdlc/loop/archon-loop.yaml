@@ -361,9 +361,10 @@ nodes:
       type: object
       properties:
         status: { type: string, enum: [approved, findings, unavailable] }
+        pr: { type: string }
         head: { type: string }
         output: { type: string }
-      required: [status, head, output]
+      required: [status, pr, head, output]
 
   # Black-box check: runs the app against the contract and the holdout before it
   # reads any diff, on the pull request merged with the current default branch. Its

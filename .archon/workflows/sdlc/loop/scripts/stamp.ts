@@ -13,7 +13,7 @@
  * - INPUTS_PR: the pull request URL (`$subject.output.pr`); empty when nothing was delivered.
  * - INPUTS_HEAD: the head the app check tests (`$subject.output.head`).
  *
- * Output: `{ "status": "approved" | "findings" | "unavailable", "head", "output" }`.
+ * Output: `{ "status": "approved" | "findings" | "unavailable", "pr", "head", "output" }`.
  */
 
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -38,8 +38,15 @@ export function stampStatus(code: number, head: string, headAfter: string): Stam
   return code === 0 ? 'approved' : code === 1 ? 'findings' : 'unavailable';
 }
 
-function stamp(command: string, pr: string, head: string): { status: StampStatus; head: string; output: string } {
-  const unavailable = (output: string): { status: StampStatus; head: string; output: string } => ({ status: 'unavailable', head, output });
+interface Stamp {
+  status: StampStatus;
+  pr: string;
+  head: string;
+  output: string;
+}
+
+function stamp(command: string, pr: string, head: string): Stamp {
+  const unavailable = (output: string): Stamp => ({ status: 'unavailable', pr, head, output });
   if (pr === '' || head === '') return unavailable('no pull request head to stamp');
   const fetched = run(['git', 'fetch', '--quiet', 'origin', head]);
   if (fetched.code !== 0) return unavailable(`git fetch of ${head} failed: ${fetched.err.trim()}`);
@@ -57,7 +64,7 @@ function stamp(command: string, pr: string, head: string): { status: StampStatus
   const headAfter = view.code === 0 ? view.out.trim() : '';
   const status = stampStatus(result.code, head, headAfter);
   const moved = headAfter === head ? '' : `\nstamp: the pull request's head is ${headAfter || '(unreadable)'} now, not ${head}; this result covers no head.`;
-  return { status, head, output: `${result.out}${result.err}${moved}`.slice(-OUTPUT_LIMIT) };
+  return { status, pr, head, output: `${result.out}${result.err}${moved}`.slice(-OUTPUT_LIMIT) };
 }
 
 if (import.meta.main) {

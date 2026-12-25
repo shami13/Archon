@@ -152,6 +152,7 @@ evidence:
   checked_at: "1700000100000"
 stamp:
   status: approved
+  pr: "https://github.com/example/repo/pull/4"
   head: fixturehead
   output: "stub: the review stamp approved fixturehead"
 review:

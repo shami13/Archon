@@ -66,7 +66,7 @@ function stamp(
 describe('loop stamp node', () => {
   it('runs the command on the exact head with the pull request URL, and reports approval', () => {
     const s = setup();
-    expect(stamp(s, { exit: 0 })).toMatchObject({ status: 'approved', head: s.head });
+    expect(stamp(s, { exit: 0 })).toMatchObject({ status: 'approved', pr: PR, head: s.head });
     expect(readFileSync(s.log, 'utf8').trim()).toBe(`${s.head} a ${PR}`);
     expect(git(s.checkout, 'worktree', 'list').split('\n')).toHaveLength(1);
   });
@@ -95,18 +95,24 @@ describe('loop stamp node', () => {
 
 describe('merge gate on the review stamp', () => {
   const sha = 'c'.repeat(40);
-  const result = (status: string, head = sha): string => JSON.stringify({ status, head, output: '' });
+  const result = (status: string, head = sha): string => JSON.stringify({ status, pr: PR, head, output: '' });
 
   it('passes only an approval of the head it merges', () => {
-    expect(stampRefusal(result('approved'), sha, true)).toBeNull();
-    expect(stampRefusal(result('approved', 'd'.repeat(40)), sha, true)).toContain('not cccccccccccc');
-    expect(stampRefusal(result('findings'), sha, true)).toContain('did not approve');
-    expect(stampRefusal(result('unavailable'), sha, true)).toContain('did not approve');
+    expect(stampRefusal(result('approved'), sha, PR, true)).toBeNull();
+    expect(stampRefusal(result('approved', 'd'.repeat(40)), sha, PR, true)).toContain('not cccccccccccc');
+    expect(stampRefusal(result('findings'), sha, PR, true)).toContain('did not approve');
+    expect(stampRefusal(result('unavailable'), sha, PR, true)).toContain('did not approve');
+  });
+
+  it('passes only an approval of the pull request it merges', () => {
+    expect(stampRefusal(result('approved'), sha, 'https://github.com/O/R/pull/7', true)).toBeNull();
+    expect(stampRefusal(result('approved'), sha, 'https://github.com/o/r/pull/8', true)).toContain('ran on');
+    expect(stampRefusal(JSON.stringify({ status: 'approved', head: sha }), sha, PR, true)).toContain('ran on');
   });
 
   it('refuses a missing result only when the caller set a stamp command', () => {
-    expect(stampRefusal('', sha, true)).toBe('the review stamp did not run');
-    expect(stampRefusal('', sha, false)).toBeNull();
+    expect(stampRefusal('', sha, PR, true)).toBe('the review stamp did not run');
+    expect(stampRefusal('', sha, PR, false)).toBeNull();
   });
 });
 
@@ -128,7 +134,7 @@ describe('stamp gate after the review', () => {
     expect(run.exitCode).toBe(0);
     return { result: JSON.parse(run.stdout.toString()) as { ok: boolean; reason: string }, comments: existsSync(log) ? readFileSync(log, 'utf8') : '' };
   }
-  const stamped = (status: string, head = sha): string => JSON.stringify({ status, head, output: '' });
+  const stamped = (status: string, head = sha): string => JSON.stringify({ status, pr: PR, head, output: '' });
 
   it('lets an approval of the stamped head stand, and ignores outcomes that approve nothing', () => {
     expect(gate('approved', stamped('approved'))).toEqual({ result: { ok: true, reason: `the review stamp approved ${sha}` }, comments: '' });
@@ -141,6 +147,7 @@ describe('stamp gate after the review', () => {
       ['approved', stamped('unavailable')],
       ['merge', stamped('approved', 'f'.repeat(40))],
       ['approved', ''],
+      ['approved', JSON.stringify({ status: 'approved', pr: 'https://github.com/o/r/pull/8', head: sha, output: '' })],
     ]) {
       const { result, comments } = gate(outcome, stamp);
       expect(result.ok).toBe(false);

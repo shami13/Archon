@@ -80,7 +80,7 @@ const refusals = recordRefusals({
     return tracking.get(number) ?? false;
   },
 });
-const stamped = stampRefusal(text(process.env.INPUTS_STAMP), sha, trimmed(process.env.INPUTS_STAMP_COMMAND) !== '');
+const stamped = stampRefusal(text(process.env.INPUTS_STAMP), sha, prUrl, trimmed(process.env.INPUTS_STAMP_COMMAND) !== '');
 if (stamped !== null) refusals.push(stamped);
 if (route === 'complex' && !existsSync(logPath)) refusals.push('the run log is missing, so a failed shipping step cannot be ruled out');
 const prNumber = (url: string): string => /\/pull\/(\d+)/.exec(url)?.[1] ?? url;

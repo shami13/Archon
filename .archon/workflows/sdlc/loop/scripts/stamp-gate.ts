@@ -37,7 +37,7 @@ function gate(): void {
   const view = pr === '' ? null : run(['gh', 'pr', 'view', pr, '--json', 'headRefOid', '--jq', '.headRefOid']);
   const current = view !== null && view.code === 0 ? view.out.trim() : '';
   const refusal =
-    stampRefusal(text(process.env.INPUTS_STAMP), sha, true) ??
+    stampRefusal(text(process.env.INPUTS_STAMP), sha, pr, true) ??
     (current === sha ? null : `the pull request's head is ${current.slice(0, 12) || '(unreadable)'} now, not the approved ${sha.slice(0, 12)}`);
   if (refusal === null) {
     emit({ ok: true, reason: `the review stamp approved ${sha}` });

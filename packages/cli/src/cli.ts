@@ -1091,11 +1091,14 @@ async function main(): Promise<number> {
             if (Number.isNaN(days) || days < 0) {
               return await fail(
                 jsonFlag,
-                'Usage: archon workflow cleanup [days]\n' +
-                  '  days: delete terminal runs older than N days (default: 7)'
+                'Usage: archon workflow cleanup [days] [--all] [--json]\n' +
+                  "  days: delete this project's terminal runs that started and ended over N days ago (default: 7)"
               );
             }
-            await workflowCleanupCommand(workflowHost, days);
+            await workflowCleanupCommand(workflowHost, days, effectiveCwd, {
+              all: values.all as boolean | undefined,
+              json: jsonFlag,
+            });
             break;
           }
 

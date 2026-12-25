@@ -370,7 +370,14 @@ export interface IWorkflowStore
 
   findOpenWorkRuns(options?: { codebaseId?: string; limit?: number }): Promise<WorkflowRun[]>;
   findAdoptingRuns(runId: string): Promise<WorkflowRun[]>;
-  deleteOldWorkflowRuns(olderThanDays: number): Promise<{ count: number }>;
+  /**
+   * Delete terminal runs that started and ended over `olderThanDays` ago, keeping any
+   * a scheduled resume or a non-terminal adopter still needs; only `codebaseId`'s when given.
+   */
+  deleteOldWorkflowRuns(
+    olderThanDays: number,
+    options?: { codebaseId?: string }
+  ): Promise<{ count: number }>;
   /** Event reads return created_at with an explicit UTC offset, independent of storage dialect. */
   listWorkflowEvents(
     runId: string,

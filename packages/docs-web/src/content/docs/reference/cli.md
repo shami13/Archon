@@ -1106,11 +1106,17 @@ archon workflow reject <run-id> --json
 
 ### `workflow cleanup`
 
-Delete old terminal workflow run records from the database.
+Delete old terminal workflow run records, with their events, from the database: runs of the
+project the checkout belongs to that both started and ended over N days ago. A run stays while
+`workflow wake` may still resume it (failed with a scheduled resume not yet triggered) or while a
+run that is not over adopted it. A checkout that belongs to no project deletes nothing unless
+`--all` is given.
 
 ```bash
-archon workflow cleanup        # Default: 7 days
-archon workflow cleanup 30     # Custom threshold
+archon workflow cleanup              # Default: 7 days, this project
+archon workflow cleanup 30           # Custom threshold
+archon workflow cleanup 14 --json    # Prints {"count": N}
+archon workflow cleanup 7 --all      # Every project
 ```
 
 ### `workflow reset-sessions`

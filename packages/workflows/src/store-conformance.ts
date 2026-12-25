@@ -18,7 +18,10 @@ import { terminalRecordSchema } from './schemas/terminal-record';
 
 export interface WorkflowStoreHarness {
   store: IWorkflowStore;
-  backdate(runId: string, dates: { started_at?: Date; last_activity_at?: Date }): Promise<void>;
+  backdate(
+    runId: string,
+    dates: { started_at?: Date; last_activity_at?: Date; completed_at?: Date }
+  ): Promise<void>;
   terminalReports(): string[];
   close(): Promise<void>;
 }
@@ -1106,7 +1109,7 @@ export function describeWorkflowStoreConformance(
       const failed = await create(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
       await store.failWorkflowRun(failed.id, 'failed');
       const old = new Date(Date.now() - 4 * 86_400_000);
-      await harness.backdate(failed.id, { started_at: old });
+      await harness.backdate(failed.id, { started_at: old, completed_at: old });
       expect(
         (await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).map(run => run.id)
       ).toEqual([failed.id]);
@@ -1126,6 +1129,11 @@ export function describeWorkflowStoreConformance(
         provider_session_id: 'keep',
         last_run_id: failed.id,
       });
+      // An active adopter keeps its source.
+      expect(await store.deleteOldWorkflowRuns(2)).toEqual({ count: 0 });
+      await store.cancelWorkflowRun(first.id);
+      await store.cancelWorkflowRun(second.id);
+      // `first` started long ago but ended just now, so it stays too.
       expect(await store.deleteOldWorkflowRuns(2)).toEqual({ count: 1 });
       expect(await store.listWorkflowNodeSessions(scope)).toEqual([
         expect.objectContaining({ provider_session_id: 'keep', last_run_id: null }),
@@ -1133,8 +1141,29 @@ export function describeWorkflowStoreConformance(
 
       expect(await store.getWorkflowRun(failed.id)).toBeNull();
       expect(await store.listWorkflowEvents(failed.id)).toEqual([]);
-      expect(await store.getWorkflowRunStatus(first.id)).toBe('pending');
+      expect(await store.getWorkflowRunStatus(first.id)).toBe('cancelled');
       expect(await rejection(store.deleteOldWorkflowRuns(-1))).toBeInstanceOf(Error);
+    });
+    test('cleanup keeps a run awaiting a scheduled resume and, when scoped, other projects', async () => {
+      const old = new Date(Date.now() - 4 * 86_400_000);
+      const awaiting = await create(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
+      await store.failWorkflowRun(awaiting.id, 'quota', { scheduledResume: schedule });
+      const elsewhere = await create(store);
+      await store.failWorkflowRun(elsewhere.id, 'failed');
+      const mine = await create(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
+      await store.failWorkflowRun(mine.id, 'failed');
+      for (const run of [awaiting, elsewhere, mine])
+        await harness.backdate(run.id, { started_at: old, completed_at: old });
+
+      expect(await store.deleteOldWorkflowRuns(2, { codebaseId: CONFORMANCE_CODEBASE_ID })).toEqual(
+        { count: 1 }
+      );
+      expect(await store.getWorkflowRun(mine.id)).toBeNull();
+      expect(await store.getWorkflowRunStatus(awaiting.id)).toBe('failed');
+      expect(await store.getWorkflowRunStatus(elsewhere.id)).toBe('failed');
+      expect(await store.deleteOldWorkflowRuns(2)).toEqual({ count: 1 });
+      expect(await store.getWorkflowRun(elsewhere.id)).toBeNull();
+      expect(await store.getWorkflowRunStatus(awaiting.id)).toBe('failed');
     });
     test('origin-free and chat runs round-trip the supplied provenance', async () => {
       const free = await create(store);

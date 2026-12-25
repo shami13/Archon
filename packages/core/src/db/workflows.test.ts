@@ -2256,19 +2256,38 @@ describe('workflows database', () => {
   });
 
   describe('deleteOldWorkflowRuns', () => {
-    test('deletes events then runs in one transaction', async () => {
+    test('locks the old runs, then deletes their events and them in one transaction', async () => {
       mockQuery
+        .mockResolvedValueOnce(createQueryResult([], 3)) // SELECT ... FOR UPDATE
         .mockResolvedValueOnce(createQueryResult([], 0)) // events DELETE
         .mockResolvedValueOnce(createQueryResult([], 3)); // runs DELETE
 
       const result = await deleteOldWorkflowRuns(30);
 
       expect(result.count).toBe(3);
-      expect(mockQuery).toHaveBeenCalledTimes(2);
-      const [eventsSql] = mockQuery.mock.calls[0] as [string, unknown[]];
+      expect(mockQuery).toHaveBeenCalledTimes(3);
+      const [lockSql] = mockQuery.mock.calls[0] as [string, unknown[]];
+      expect(lockSql).toContain('FOR UPDATE');
+      const [eventsSql] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(eventsSql).toContain('remote_agent_workflow_events');
-      const [runsSql] = mockQuery.mock.calls[1] as [string, unknown[]];
+      const [runsSql, params] = mockQuery.mock.calls[2] as [string, unknown[]];
       expect(runsSql).toContain("status IN ('completed', 'failed', 'cancelled')");
+      expect(runsSql).toContain('COALESCE(completed_at, last_activity_at, started_at) <');
+      expect(runsSql).toContain("metadata->'scheduled_resume'->>'triggeredAt' IS NULL");
+      expect(runsSql).toContain('adopter.adopted_from_run_id = remote_agent_workflow_runs.id');
+      expect(runsSql).not.toContain('codebase_id');
+      expect(params).toEqual([]);
+    });
+
+    test('scopes every statement to one codebase when given', async () => {
+      mockQuery.mockResolvedValue(createQueryResult([], 0));
+
+      await deleteOldWorkflowRuns(7, { codebaseId: 'cb-1' });
+
+      for (const [sql, params] of mockQuery.mock.calls as [string, unknown[]][]) {
+        expect(sql).toContain('codebase_id = $1');
+        expect(params).toEqual(['cb-1']);
+      }
     });
 
     test('uses PostgreSQL INTERVAL syntax', async () => {
@@ -2276,7 +2295,7 @@ describe('workflows database', () => {
 
       await deleteOldWorkflowRuns(7);
 
-      const [eventsSql] = mockQuery.mock.calls[0] as [string, unknown[]];
+      const [eventsSql] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(eventsSql).toContain("INTERVAL '7 days'");
     });
 

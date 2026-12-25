@@ -736,13 +736,27 @@ export function createInMemoryWorkflowStore(
         }
       return { deleted };
     }),
-    deleteOldWorkflowRuns: serialize(async days => {
+    deleteOldWorkflowRuns: serialize(async (days, options) => {
       if (!Number.isInteger(days) || days < 0) throw new Error('Invalid olderThanDays');
+      const cutoff = Date.now() - days * 86_400_000;
+      const adopted = new Set(
+        [...runs.values()]
+          .filter(run => !isTerminalRunStatus(run.status))
+          .map(run => run.adopted_from_run_id)
+      );
       const ids = [...runs.values()]
         .filter(
           run =>
             isTerminalRunStatus(run.status) &&
-            run.started_at.getTime() < Date.now() - days * 86_400_000
+            run.started_at.getTime() < cutoff &&
+            (run.completed_at ?? run.last_activity_at ?? run.started_at).getTime() < cutoff &&
+            !(
+              run.status === 'failed' &&
+              isScheduledWorkflowResume(run.metadata.scheduled_resume) &&
+              !run.metadata.scheduled_resume.triggeredAt
+            ) &&
+            !adopted.has(run.id) &&
+            (options?.codebaseId === undefined || run.codebase_id === options.codebaseId)
         )
         .map(run => run.id);
       for (const id of ids) {

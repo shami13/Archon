@@ -6401,12 +6401,29 @@ export async function workflowResetSessionsCommand(
 }
 
 /**
- * Delete terminal workflow runs older than the given number of days.
+ * Delete this project's terminal workflow runs that started and ended over the given
+ * number of days ago (every project's with `all`). Without `all`, a checkout that maps to
+ * no project deletes nothing: unlike `workflow runs`, cleanup never falls back to all.
  */
-export async function workflowCleanupCommand(host: WorkflowHost, days: number): Promise<void> {
+export async function workflowCleanupCommand(
+  host: WorkflowHost,
+  days: number,
+  cwd: string,
+  opts: { all?: boolean; json?: boolean } = {}
+): Promise<void> {
   try {
-    const { count } = await host.deps.store.deleteOldWorkflowRuns(days);
-    if (count === 0) {
+    const codebase = opts.all
+      ? null
+      : await findCodebaseForCheckoutPath(cwd, host.records.codebases);
+    if (!opts.all && !codebase)
+      throw new Error(`no project is registered for ${cwd}; pass --all to clean every project`);
+    const { count } = await host.deps.store.deleteOldWorkflowRuns(
+      days,
+      codebase ? { codebaseId: codebase.id } : undefined
+    );
+    if (opts.json) {
+      await writeJsonLine({ count });
+    } else if (count === 0) {
       console.log(`No workflow runs older than ${days} days to clean up.`);
     } else {
       console.log(`Deleted ${count} workflow run(s) older than ${days} days.`);

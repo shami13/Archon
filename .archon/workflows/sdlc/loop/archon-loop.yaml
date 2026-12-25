@@ -72,6 +72,14 @@ inputs:
   health:
     default: ""
     description: Trusted health command for archon-deploy; required with deploy.
+  stamp:
+    default: ""
+    description: >-
+      Optional trusted command the reviewer runs, with the pull request URL as its
+      last argument, from a checkout of the pull request's head before it returns
+      `merge` or `approved`: it reviews that exact head and writes its approval into
+      the pull request body only when it approves (exit 0 approved, 1 blocking
+      findings, anything else unavailable). Empty: the reviewer runs none.
   cleanup:
     default: ""
     description: >-
@@ -308,9 +316,10 @@ nodes:
         started: { type: string }
       required: [pr, head, base, files, started]
 
-  # The external review of a loop-built head. archon-deliver's gate reviews a
-  # complex lap's pull request, so this runs on the simple and continue routes
-  # only. With the Codex policy it reads the review publish stored for this head
+  # The external review of a loop-built head, on the simple and continue routes
+  # only. A complex lap's pull request is reviewed by archon-deliver's gate when
+  # the caller turned it on; when that gate is `none`, nothing reviewed it there,
+  # and the reviewer's `stamp` command is what reviews its head. With the Codex policy it reads the review publish stored for this head
   # (the pre-push one) and runs Codex only for a head no review covers, in a
   # worktree of its own; any other policy answers `ran: false`. The reviewer gives
   # every blocking finding a disposition, as it does for the app check's lines.
@@ -417,6 +426,7 @@ nodes:
       evidence_ok: "$evidence.output.ok"
       evidence_problems: "$evidence.output.problems"
       external_review: { from: "$external-review.output", if_skipped: "" }
+      stamp: "$INPUTS.stamp"
       runtime: "$INPUTS.runtime"
       merge: "$INPUTS.merge"
       rejections: "$INPUTS.rejections"

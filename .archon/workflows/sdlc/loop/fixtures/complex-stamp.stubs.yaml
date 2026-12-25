@@ -1,0 +1,184 @@
+# Dry-run fixture: the complex route with a review stamp command (Archon#11). The
+# delivery pipeline ran no external review gate, so the reviewer gets the caller's
+# `stamp` command and runs it on the pull request's head before it approves; the
+# stubbed reviewer approves (merge mode manual). Stubs as in complex.stubs.yaml.
+pick:
+  route: complex
+  target: https://github.com/example/app/issues/6
+  pr: ''
+  confidence: high
+  depth: normal
+  area: app/
+  reason: 'stub: tags need a migration and search across modules'
+ship__triage__triage:
+  contract: READY
+  route: deliver
+  design_first: false
+  complexity: small
+  item:
+    repo:
+      host: ''
+      path: ''
+    number: 0
+  area_labels: []
+  proposed_edits:
+    title: ''
+    body: ''
+  blocked_reason: ''
+  blocked_by: []
+  summary: 'stub: current code confirms a complete work order'
+  report:
+    type: archon_artifact
+    run_id: fixture-run
+    path: triage.md
+ship__gate-direct: '{"gate":"direct"}'
+ship__deliver__impl__implement:
+  done: true
+  green: true
+  red_cause: ''
+  summary: 'stub: direct work implemented and green'
+ship__deliver__review__synthesize:
+  ready: true
+  action: none
+  findings_summary: 'stub: no open findings'
+  report:
+    type: archon_artifact
+    run_id: fixture-run
+    path: review/report.md
+ship__deliver__review__publish:
+  ready: true
+  action: none
+  findings_summary: 'stub: no open findings'
+  report:
+    type: archon_artifact
+    run_id: fixture-run
+    path: review/report.md
+ship__deliver__review-policy:
+  risks: fixture-owned-policy
+ship__deliver__classify:
+  tier: full
+  errors: false
+  docs: false
+  reasons:
+    tier: 'stub: touches persisted state'
+    errors: 'stub: no failure paths'
+    docs: 'stub: no doc-facing changes'
+ship__deliver__resolve-scope: '{"errors":"false"}'
+ship__deliver__gate-ready: '{"gate":"ready"}'
+ship__deliver__external-review-policy: { mode: none }
+ship__deliver__impl__assert-changed: 2 files changed
+ship__deliver__gate-green: '{"gate":"green","red_cause":"","stage":"The implementation","summary":""}'
+ship__deliver__ci-verdict: '{"state":"concluded","detail":"all checks green"}'
+ship__deliver__flip-ready:
+  pr_url: https://github.com/example/repo/pull/4
+ship__deliver__outcome:
+  pr_url: https://github.com/example/repo/pull/4
+  summary: https://github.com/example/repo/pull/4
+ship__deliver__pr__pr:
+  intent: /fixture/pr-intent.json
+ship__deliver__pr__publish:
+  schemaVersion: 1
+  repo:
+    host: github.com
+    path: example/repo
+  number: 4
+  url: https://github.com/example/repo/pull/4
+  head: fixture-branch
+  base: dev
+  is_draft: true
+  state: open
+  head_repo:
+    host: github.com
+    path: example/repo
+  head_revision: fixturehead
+  base_revision: fixturebase
+  maintainer_can_modify: null
+ship__deliver__review__mode: '{"continuation":false,"head":"fixturehead","cursor":"","risks":"fixture-owned-policy","execution":{"path":"deliver__review__mode","invocation":{"loopPath":[]}}}'
+ship__deliver__review__coverage:
+  full: true
+ship__deliver__review__scope:
+  docs: false
+  pr:
+    repo:
+      host: github.com
+      path: example/repo
+    number: 4
+ship__deliver__review__code: 0 findings
+ship__deliver__review__simplify__simplify:
+  findings: false
+ship__deliver__review__seams: 0 findings
+ship__deliver__ponytail-review__ponytail-review: { findings: false }
+ship__deliver__shape__simplify:
+  findings: false
+ship__deliver__review__tests: 0 findings
+ship__deliver__review__review-complete: settled
+ci-probe: '{"state":"concluded","detail":"all checks green"}'
+subject:
+  pr: "https://github.com/example/repo/pull/4"
+  head: "fixturehead"
+  base: main
+  files: "app/notes.py"
+  started: "1700000000000"
+check-app:
+  pr: "https://github.com/example/app/pull/11"
+  head: "fixturehead"
+  merged_with: "fixturehead"
+  lines:
+  - id: C1
+    kind: criterion
+    verdict: PASS
+    text: "tag a note: tagged"
+    evidence: ["/artifacts/c1.txt"]
+    pre_existing: ""
+    defect: ""
+    carried_from: ""
+  - id: H1
+    kind: holdout
+    verdict: PASS
+    text: "H1: search by tag returns only this user's notes"
+    evidence: ["/artifacts/h1.txt"]
+    pre_existing: ""
+    defect: ""
+    carried_from: ""
+  noticed: []
+  overall: "PASS"
+  summary: "stub: every line passed"
+evidence:
+  ok: "true"
+  problems: ""
+  overall: "PASS"
+  checked_at: "1700000100000"
+review:
+  outcome: approved
+  pr: https://github.com/example/app/pull/11
+  sha: fixturehead
+  delivers: all
+  dispositions: []
+  judge_changes: []
+  reason: 'stub: every line passed and the review stamp approved fixturehead'
+claim:
+  held: "true"
+  holder: fixture-run
+  reason: "stub: this run holds the work item"
+release: "released 1 claim(s)"
+fixture:
+  expect: completed
+  reached:
+  - pick
+  - claim
+  - ship__triage__triage
+  - ship__deliver__impl__implement
+  - ship__outcome
+  - subject
+  - check-app
+  - evidence
+  - review
+  - release
+  resolved-text-contains:
+    ship__triage__triage: https://github.com/example/app/issues/6
+    review: "Review stamp command (empty when the project declares none): `python3 scripts/stamp_codex_review.py`"
+  inputs:
+    runtime: /private/run-the-app.md
+    holdout: /private/holdout.md
+    stamp: python3 scripts/stamp_codex_review.py
+exec-code: true

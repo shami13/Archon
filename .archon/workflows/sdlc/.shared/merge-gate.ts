@@ -181,6 +181,15 @@ export function untestedMerge(facts: MergeFacts): string | null {
     : null;
 }
 
+/**
+ * The decision a merge-gate refusal posts after `Loop review:`. When the default branch moving past
+ * the reviewed head is the only reason, it is `base moved`: the next lap only merges the default
+ * branch in, and that does not count toward the loop's send-back cap (it has a cap of its own).
+ */
+export function refusalDecision(refusals: readonly string[], baseMoved: string): 'base moved' | 'not merged' {
+  return refusals.length === 1 && refusals[0] === baseMoved ? 'base moved' : 'not merged';
+}
+
 export interface JudgeChange {
   readonly file: string;
   readonly change: string;
@@ -216,6 +225,26 @@ export interface GateFacts {
   /** A file the reviewer wrote during its review. */
   readonly freshFile: (path: string) => boolean;
   readonly issueExists: (ref: string) => boolean;
+}
+
+/**
+ * Why the caller's review stamp does not let `sha` of pull request `pr` merge, or null when it
+ * approved that head of that pull request.
+ * `required`: the caller set a stamp command, so a missing result refuses too.
+ */
+export function stampRefusal(json: string, sha: string, pr: string, required: boolean): string | null {
+  if (json.trim() === '') return required ? 'the review stamp did not run' : null;
+  let result: { status?: unknown; pr?: unknown; head?: unknown };
+  try {
+    result = JSON.parse(json) as { status?: unknown; pr?: unknown; head?: unknown };
+  } catch {
+    return 'the review stamp result is unreadable';
+  }
+  const pull = (url: string): string => /([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url)?.slice(1).join('#').toLowerCase() ?? url;
+  if (typeof result.pr !== 'string' || pull(result.pr) !== pull(pr)) return `the review stamp ran on ${String(result.pr)}, not ${pr || '(none named)'}`;
+  if (result.status !== 'approved') return `the review stamp did not approve the head (${String(result.status)})`;
+  if (result.head !== sha) return `the review stamp approved ${String(result.head).slice(0, 12)}, not ${sha.slice(0, 12) || '(none named)'}`;
+  return null;
 }
 
 /** Why the record does not support merging; empty when it does. The forge checks are the caller's. */

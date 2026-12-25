@@ -11378,46 +11378,93 @@ describe('workflowCancelCommand', () => {
 
 describe('workflowCleanupCommand', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
+  let stdoutSpy: ReturnType<typeof spyOn>;
 
   beforeEach(() => {
     consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
+    stdoutSpy = spyOnJsonStdout();
   });
 
   afterEach(() => {
     consoleSpy.mockRestore();
+    stdoutSpy.mockRestore();
   });
 
-  it('should print deletion count when runs are deleted', async () => {
+  const inProject = async (): Promise<void> => {
+    const codebaseDb = await import('@archon/core/db/codebases');
+    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: 'cb-project-a',
+      name: 'owner/project-a',
+      default_cwd: '/workspace/project-a',
+    });
+  };
+
+  it("deletes only the cwd project's runs and prints the count", async () => {
     const workflowDb = await import('@archon/core/db/workflows');
+    await inProject();
     (workflowDb.deleteOldWorkflowRuns as ReturnType<typeof mock>).mockResolvedValueOnce({
       count: 5,
     });
 
-    await workflowCleanupCommand(createTestWorkflowHost(), 30);
+    await workflowCleanupCommand(createTestWorkflowHost(), 30, '/workspace/project-a');
 
+    expect(workflowDb.deleteOldWorkflowRuns).toHaveBeenLastCalledWith(30, {
+      codebaseId: 'cb-project-a',
+    });
     expect(consoleSpy).toHaveBeenCalledWith('Deleted 5 workflow run(s) older than 30 days.');
   });
 
   it('should print no-op message when count is 0', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
+    await inProject();
     (workflowDb.deleteOldWorkflowRuns as ReturnType<typeof mock>).mockResolvedValueOnce({
       count: 0,
     });
 
-    await workflowCleanupCommand(createTestWorkflowHost(), 7);
+    await workflowCleanupCommand(createTestWorkflowHost(), 7, '/workspace/project-a');
 
     expect(consoleSpy).toHaveBeenCalledWith('No workflow runs older than 7 days to clean up.');
   });
 
+  it('prints the count as JSON', async () => {
+    const workflowDb = await import('@archon/core/db/workflows');
+    await inProject();
+    (workflowDb.deleteOldWorkflowRuns as ReturnType<typeof mock>).mockResolvedValueOnce({
+      count: 2,
+    });
+
+    await workflowCleanupCommand(createTestWorkflowHost(), 14, '/workspace/project-a', {
+      json: true,
+    });
+
+    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({ count: 2 });
+  });
+
+  it('deletes nothing for a checkout that maps to no project, unless --all', async () => {
+    const workflowDb = await import('@archon/core/db/workflows');
+    const deleteOld = workflowDb.deleteOldWorkflowRuns as ReturnType<typeof mock>;
+    deleteOld.mockClear();
+
+    await expect(
+      workflowCleanupCommand(createTestWorkflowHost(), 7, '/workspace/unknown')
+    ).rejects.toThrow('no project is registered for /workspace/unknown');
+    expect(deleteOld).not.toHaveBeenCalled();
+
+    deleteOld.mockResolvedValueOnce({ count: 1 });
+    await workflowCleanupCommand(createTestWorkflowHost(), 7, '/workspace/unknown', { all: true });
+    expect(deleteOld).toHaveBeenLastCalledWith(7, undefined);
+  });
+
   it('should throw when deleteOldWorkflowRuns fails', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
+    await inProject();
     (workflowDb.deleteOldWorkflowRuns as ReturnType<typeof mock>).mockRejectedValueOnce(
       new Error('disk full')
     );
 
-    await expect(workflowCleanupCommand(createTestWorkflowHost(), 7)).rejects.toThrow(
-      'Failed to clean up workflow runs: disk full'
-    );
+    await expect(
+      workflowCleanupCommand(createTestWorkflowHost(), 7, '/workspace/project-a')
+    ).rejects.toThrow('Failed to clean up workflow runs: disk full');
   });
 });
 

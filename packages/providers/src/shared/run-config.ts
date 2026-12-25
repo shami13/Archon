@@ -46,3 +46,11 @@ export function parseConfigSchema<T extends z.ZodType>(
   }
   return parsed.data;
 }
+
+/** The trimmed non-empty strings of an array, or undefined when raw is not an array. */
+export function nonEmptyStrings(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map(v => v.trim());
+}

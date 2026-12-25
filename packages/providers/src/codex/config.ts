@@ -10,7 +10,7 @@ import {
   type ProviderConfigScope,
 } from '@archon/provider-contract';
 import { z } from 'zod';
-import { configStringSchema, parseConfigSchema } from '../shared/run-config';
+import { configStringSchema, nonEmptyStrings, parseConfigSchema } from '../shared/run-config';
 
 // Re-export so consumers can import the type from either location
 export type { CodexProviderDefaults } from '../types';
@@ -55,6 +55,11 @@ export function parseCodexConfig(raw: Record<string, unknown>): CodexProviderDef
     result.codexBinaryPath = raw.codexBinaryPath;
   }
 
+  for (const key of ['workflowPlugins', 'workflowSkills'] as const) {
+    const names = nonEmptyStrings(raw[key]);
+    if (names !== undefined) result[key] = names;
+  }
+
   return result;
 }
 
@@ -66,6 +71,8 @@ const fields = {
   webSearchMode: z.enum(['disabled', 'cached', 'live']).optional(),
   additionalDirectories: z.array(z.string()).optional(),
   codexBinaryPath: configStringSchema.optional(),
+  workflowPlugins: z.array(configStringSchema).optional(),
+  workflowSkills: z.array(configStringSchema).optional(),
 };
 export const configSchemas = {
   install: z.strictObject(fields),
@@ -76,6 +83,8 @@ export const configSchemas = {
       webSearchMode: fields.webSearchMode,
       additionalDirectories: fields.additionalDirectories,
       codexBinaryPath: fields.codexBinaryPath,
+      workflowPlugins: fields.workflowPlugins,
+      workflowSkills: fields.workflowSkills,
     }
   ),
 };

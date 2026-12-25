@@ -50,7 +50,12 @@ import {
   type Spawner,
 } from './app-server';
 import { classifyTurnError, describeErrorInfo } from './turn-error';
-import { applyNodeScope, checkThreadMcpScope, readCodexInventory } from './scope';
+import {
+  applyNodeScope,
+  checkThreadMcpScope,
+  readCodexInventory,
+  readWorkflowSkills,
+} from './scope';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
 import type { ThreadItem } from './protocol/v2/ThreadItem';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot';
@@ -533,6 +538,8 @@ interface TurnRequest {
    * which keeps the user's setup. Scoped threads also restrict MCP servers (`./scope`).
    */
   nodePlugins: readonly string[] | undefined;
+  /** The host's workflow skills, whose bodies the turn carries; empty outside workflow nodes. */
+  nodeSkills: readonly string[];
   hasOutputFormat: boolean;
   model: string | undefined;
   /** Receives the thread id as soon as it exists, so a failure can still carry it. */
@@ -546,12 +553,19 @@ interface TurnRequest {
  * Lost observation is thrown for `sendQuery` to classify; it never settles.
  */
 async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
-  const { connection, nodePlugins } = request;
+  const { connection, nodePlugins, nodeSkills } = request;
   const initialized = await connection.request('initialize', {
     clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
     capabilities: null,
   });
   connection.notify('initialized');
+  const skillInputs = nodeSkills.length
+    ? await readWorkflowSkills(connection, {
+        cwd: request.cwd,
+        skills: nodeSkills,
+        codexHome: codexHomeOf(initialized),
+      })
+    : [];
   if (request.apiKey) {
     // The key stays in this process's memory: the app-server was started with the
     // ephemeral credential store, so nothing reaches the user's CODEX_HOME.
@@ -596,6 +610,7 @@ async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
   const turnResponse = await connection.request('turn/start', {
     threadId,
     ...request.turnParams,
+    input: [...skillInputs, ...request.turnParams.input],
   });
   const turnId = idAt(turnResponse, 'turn');
   if (!turnId) throw new Error('Codex app-server returned a turn without an id');
@@ -1041,11 +1056,18 @@ export class CodexProvider implements IAgentProvider {
       );
 
       const workflowNode = isWorkflowNode(requestOptions);
+      // The host's workflowPlugins/workflowSkills join every workflow node, not titles.
       const nodePlugins = titleRequest
         ? []
         : workflowNode
-          ? (requestOptions?.nodeConfig?.plugins ?? [])
+          ? [
+              ...new Set([
+                ...(requestOptions?.nodeConfig?.plugins ?? []),
+                ...(codexConfig.workflowPlugins ?? []),
+              ]),
+            ]
           : undefined;
+      const nodeSkills = workflowNode && !titleRequest ? (codexConfig.workflowSkills ?? []) : [];
       connection = AppServerConnection.start(
         binary,
         [
@@ -1082,6 +1104,7 @@ export class CodexProvider implements IAgentProvider {
           ...(outputSchema !== undefined ? { outputSchema } : {}),
         },
         nodePlugins,
+        nodeSkills,
         hasOutputFormat,
         model,
         onThread: id => {

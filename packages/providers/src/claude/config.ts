@@ -7,7 +7,7 @@ import { createLogger } from '@archon/paths';
 import { parseClaudeSettingSources } from '@archon/paths/skills';
 import type { ClaudeProviderDefaults } from '../types';
 import { z } from 'zod';
-import { configStringSchema, parseConfigSchema } from '../shared/run-config';
+import { configStringSchema, nonEmptyStrings, parseConfigSchema } from '../shared/run-config';
 
 // Re-export so consumers can import the type from either location
 export type { ClaudeProviderDefaults } from '../types';
@@ -46,22 +46,35 @@ export function parseClaudeConfig(raw: Record<string, unknown>): ClaudeProviderD
     result.claudeBinaryPath = raw.claudeBinaryPath;
   }
 
+  for (const key of ['workflowPlugins', 'workflowSkills'] as const) {
+    const names = nonEmptyStrings(raw[key]);
+    if (names !== undefined) result[key] = names;
+  }
+
   return result;
 }
 
+const nameList = z.array(configStringSchema);
 const fields = {
   model: configStringSchema.optional(),
   settingSources: z
     .array(z.enum(['project', 'user'], { error: "expected 'project' or 'user'" }))
     .optional(),
   claudeBinaryPath: configStringSchema.optional(),
+  workflowPlugins: nameList.optional(),
+  workflowSkills: nameList.optional(),
 };
 export const configSchemas = {
   install: z.strictObject(fields),
   run: z.strictObject(fields),
   snapshot: snapshotConfigSchema(
     { model: fields.model },
-    { settingSources: fields.settingSources, claudeBinaryPath: fields.claudeBinaryPath }
+    {
+      settingSources: fields.settingSources,
+      claudeBinaryPath: fields.claudeBinaryPath,
+      workflowPlugins: fields.workflowPlugins,
+      workflowSkills: fields.workflowSkills,
+    }
   ),
 };
 

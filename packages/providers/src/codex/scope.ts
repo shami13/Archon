@@ -108,7 +108,12 @@ const mcpStatusSchema: z.ZodType<McpStatusPage> = z.object({
  * that ends mid-request is rethrown as it is, for the provider to classify.
  */
 async function requestScoped<
-  M extends 'config/read' | 'plugin/installed' | 'plugin/read' | 'mcpServerStatus/list',
+  M extends
+    | 'config/read'
+    | 'plugin/installed'
+    | 'plugin/read'
+    | 'mcpServerStatus/list'
+    | 'skills/list',
   T,
 >(
   connection: AppServerConnection,
@@ -132,6 +137,50 @@ async function requestScoped<
     );
   }
   return parsed.data;
+}
+
+// Codex generates no response type for `skills/list`, so this shape is pinned by the
+// real-binary test in `scope.boundary.test.ts` instead of the build.
+const skillsListSchema = z.object({
+  data: z.array(
+    z.object({ skills: z.array(z.object({ name: z.string(), path: z.string().nullable() })) })
+  ),
+});
+
+/** A skill the turn carries in full, as Codex's own `$skill` mention would. */
+export type SkillInput = Extract<ParamsOf<'turn/start'>['input'][number], { type: 'skill' }>;
+
+/**
+ * The host's workflow skills as turn input. Codex lists the skills it sees for `cwd`,
+ * the repo's, the user's and the plugins', in its own order of precedence, and the first
+ * one by each name is taken. A name it does not list fails `misconfigured`: the node
+ * would run without it.
+ */
+export async function readWorkflowSkills(
+  connection: AppServerConnection,
+  input: { cwd: string; skills: readonly string[]; codexHome: string }
+): Promise<SkillInput[]> {
+  const { cwd, skills, codexHome } = input;
+  const listed = await requestScoped(connection, 'skills/list', { cwds: [cwd] }, skillsListSchema);
+  const paths = new Map<string, string>();
+  for (const skill of listed.data.flatMap(entry => entry.skills)) {
+    if (skill.path !== null && !paths.has(skill.name)) paths.set(skill.name, skill.path);
+  }
+  const found: SkillInput[] = [];
+  const missing: string[] = [];
+  for (const name of skills) {
+    const path = paths.get(name);
+    if (path === undefined) missing.push(name);
+    else found.push({ type: 'skill', name, path });
+  }
+  if (missing.length > 0) {
+    throw new ClassifiedProviderError(
+      'misconfigured',
+      `Codex skill${missing.length === 1 ? '' : 's'} not found for ${cwd} (Codex home ${codexHome}): ` +
+        `${missing.join(', ')}. Name skills as \`codex\` lists them, by their SKILL.md name.`
+    );
+  }
+  return found;
 }
 
 /**

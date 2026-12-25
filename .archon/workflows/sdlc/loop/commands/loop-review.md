@@ -25,7 +25,8 @@ every cited image must have been opened, and Overall must agree with the lines):
 $INPUTS.evidence_problems
 ```
 
-The external review of the head (empty on the complex route, whose delivery gate already ran it;
+The external review of the head (empty on the complex route: the delivery pipeline's own gate
+reviewed it only if the project turned that gate on, so do not assume any external review ran there;
 `ran` is `false` when no external reviewer runs on this route or the gate already passed this
 head; otherwise `blocking` counts the findings listed in the file `findings`):
 
@@ -90,6 +91,33 @@ No observation leaves this review without one of these. When the evidence check 
 the lines it names are not evidence: check them yourself and record `rechecked` with your own
 file, or send the change back for another check.
 
+## Review stamp
+
+The caller's review stamp of the head (empty when the caller set no stamp command). The loop ran
+the command from a worktree of the head the app check tested; it reviews that exact head and writes
+the approval into the pull request body itself, only when it approves. `status` is `approved`,
+`findings` (blocking findings, printed in `output`) or `unavailable`; `head` is the head it ran on:
+
+```
+$INPUTS.stamp
+```
+
+- `approved`: the body approves `head`. Name it in your comment; `merge` and `approved` need it to
+  be the head you name in `sha`.
+- `findings`: each blocking finding in `output` is a line of this review (`stamp-1`, `stamp-2`, ...)
+  and gets `blocks` or `rechecked` under the same evidence rules as the external review's. Any
+  finding means this head is not approved: send it back (or return it to the owner at the caps).
+- `unavailable`: do not return `merge` or `approved`. Comment with the decision
+  `review unavailable` and what `output` says, return outcome `nothing`, and leave the pull request
+  for the next lap. An outage alone earns no `needs-owner`.
+- Empty, but the project's own instructions require a review command before a pull request is
+  approved: run it the same way (from a detached worktree of the pull request's current head, with
+  the pull request URL as its last argument, then remove the worktree) and read its exit the same
+  way: 0 approved, 1 findings, anything else unavailable.
+
+Never write, copy or edit an approval line yourself, and never reuse one: an approval of an earlier
+head does not approve this one.
+
 ## Decide
 
 Never overrule a FAIL on opinion: only your own recorded evidence stands in for an app-check line.
@@ -104,6 +132,7 @@ file changed; the project's checks pass on the commit you name.
 - The gate refuses a commit that does not contain the current default branch, because the merged result would be untested, and it never merges the default branch in itself: every commit of this loop reaches origin through the builder's pre-push review. When merge mode is not `auto`, a head behind the default branch still passes if `git merge-tree --write-tree <head> origin/<default>` merges cleanly and none of the files the default branch changed since the merge base (`git diff --name-only $(git merge-base <head> origin/<default>) origin/<default>`) is a file of this change: the owner merges through GitHub, which lands that same clean merge, so approve it and name both facts in your comment. Otherwise, and always when merge mode is `auto`: if the head is behind the default branch (`git rev-list --count <head>..origin/<default>` is above 0) or conflicts with it, do not merge, resolve a conflict or push yourself: send it back with that one item (merge the default branch into the branch, never rebase or force-push, run the checks on the result); the builder's merge commit passes the pre-push review and the app check before it is pushed. When that is the only thing to change (you found nothing else, and every line that does not pass failed only because no merged tree with the default branch exists), your comment's decision is `base moved` instead of `sent back`: it asks for no code change, so it does not count toward the send-back cap. Return outcome `sent-back` for it all the same.
 - `delivers`: `all` when the pull request delivers the whole work item, `part` when something remains (say what in your comment; the work item stays open), `none` otherwise.
 - When merge mode is anything else, leave an approving comment and return outcome `approved`.
+- With a review stamp, `merge` and `approved` both need its approval of the head you name.
 
 **Send back** when the change is fixable: comment what must change, with the evidence for each item. When what must change turns on a question only the owner can answer (what a criterion means, or how far the work item reaches), do not send it back to be retried: return it to the owner now, with the question. Do not fix it yourself; the builder picks your comment up on the next run. If the work item already has $INPUTS.rejections send-backs from this loop, do not send it back again: return it to the owner instead. `Loop review: base moved` comments (yours and the merge gate's) are not send-backs and have their own cap: if the work item already has $INPUTS.base_moves of them, do not send it back for the default branch again: return it to the owner instead, saying the branch conflicts with the default branch each time it moves.
 
@@ -113,7 +142,7 @@ Holdout scenarios are private: describe a holdout failure as the behaviour a use
 
 ## Always
 
-Leave exactly one comment on the pull request (or the work item, when there is no pull request) starting `Loop review:` followed by your decision (`merging`, `sent back`, `base moved`, `needs owner`, `approved`) and `(route: $INPUTS.route)`, then the reason, the evidence, and the disposition of every line above. Every run, whatever you decide. When the app check listed things it `noticed` (not caused by this change), copy them under a heading `Noticed (not this change's)`: they need no disposition, and the manager decides what to file. The merge gate adds its own line when it merges or refuses.
+Leave exactly one comment on the pull request (or the work item, when there is no pull request) starting `Loop review:` followed by your decision (`merging`, `sent back`, `base moved`, `needs owner`, `approved`, `review unavailable`) and `(route: $INPUTS.route)`, then the reason, the evidence, and the disposition of every line above. Every run, whatever you decide. When the app check listed things it `noticed` (not caused by this change), copy them under a heading `Noticed (not this change's)`: they need no disposition, and the manager decides what to file. The merge gate adds its own line when it merges or refuses.
 
 ## Never
 
